@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from validation_platform.api.main import app
+from model_validation_platform.api.main import app
 
 
 client = TestClient(app)

@@ -1,6 +1,6 @@
 from datetime import date
 
-from validation_platform.data.schemas.market_data import MarketDataPoint
+from model_validation_platform.market_data.schemas.market_data import MarketDataPoint
 
 
 def test_market_data_point_creation():
