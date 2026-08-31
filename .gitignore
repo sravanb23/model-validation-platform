@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build
+build/
+dist/
+*.egg-info/
+
+# Raw / temporary data
+data/raw/*
+data/interim/*
+data/cache/*
+
+# Preserve empty directories if needed
+!data/raw/.gitkeep
+!data/interim/.gitkeep
+!data/cache/.gitkeep
