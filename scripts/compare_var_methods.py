@@ -1,0 +1,163 @@
+import numpy as np
+import pandas as pd
+
+from model_validation_platform.instruments.portfolio import (
+    Portfolio,
+    Position,
+)
+from model_validation_platform.risk.var.historical import (
+    HistoricalVaREngine,
+)
+from model_validation_platform.risk.var.parametric import (
+    ParametricVaREngine,
+)
+
+
+portfolio = Portfolio(
+    portfolio_id="PORT_VAR_COMPARISON",
+    positions=[
+        Position(
+            position_id="POS_5Y",
+            instrument_id="BOND_5Y",
+            quantity=1,
+            market_value=1_000_000.0,
+        ),
+        Position(
+            position_id="POS_10Y",
+            instrument_id="BOND_10Y",
+            quantity=1,
+            market_value=750_000.0,
+        ),
+        Position(
+            position_id="POS_EQ",
+            instrument_id="EQUITY_INDEX",
+            quantity=1,
+            market_value=500_000.0,
+        ),
+    ],
+)
+
+
+rng = np.random.default_rng(
+    42
+)
+
+observations = 1000
+
+
+returns = pd.DataFrame(
+    {
+        "BOND_5Y": rng.normal(
+            0.0001,
+            0.004,
+            observations,
+        ),
+
+        "BOND_10Y": rng.normal(
+            0.0001,
+            0.006,
+            observations,
+        ),
+
+        "EQUITY_INDEX": rng.normal(
+            0.0003,
+            0.012,
+            observations,
+        ),
+    }
+)
+
+
+historical = (
+    HistoricalVaREngine(
+        min_observations=250
+    )
+    .calculate(
+        portfolio=portfolio,
+        returns=returns,
+        confidence_level=0.99,
+    )
+)
+
+
+parametric = (
+    ParametricVaREngine(
+        min_observations=250
+    )
+    .calculate(
+        portfolio=portfolio,
+        returns=returns,
+        confidence_level=0.99,
+    )
+)
+
+
+print()
+print("PORTFOLIO VaR METHOD COMPARISON")
+print("=" * 65)
+
+print(
+    f"Portfolio:        "
+    f"{portfolio.portfolio_id}"
+)
+
+print(
+    f"Gross Exposure:   "
+    f"${portfolio.gross_exposure:,.2f}"
+)
+
+print(
+    f"Observations:     "
+    f"{observations}"
+)
+
+print()
+
+print(
+    f"{'Method':<20}"
+    f"{'99% VaR':>18}"
+    f"{'Expected Shortfall':>22}"
+)
+
+print("-" * 60)
+
+print(
+    f"{'Historical':<20}"
+    f"${historical.var:>17,.2f}"
+    f"${historical.expected_shortfall:>21,.2f}"
+)
+
+print(
+    f"{'Parametric':<20}"
+    f"${parametric.var:>17,.2f}"
+    f"${parametric.expected_shortfall:>21,.2f}"
+)
+
+print()
+print(
+    f"Parametric Daily Volatility: "
+    f"${parametric.portfolio_volatility:,.2f}"
+)
+
+print()
+
+print("PARAMETRIC COMPONENT VaR")
+print("-" * 65)
+
+print(
+    f"{'Instrument':<20}"
+    f"{'Exposure':>16}"
+    f"{'Component VaR':>18}"
+    f"{'Contribution':>14}"
+)
+
+print("-" * 68)
+
+for component in parametric.components:
+
+    print(
+        f"{component.instrument_id:<20}"
+        f"${component.market_value:>15,.2f}"
+        f"${component.component_var:>17,.2f}"
+        f"{component.contribution_percent:>13.2f}%"
+    )

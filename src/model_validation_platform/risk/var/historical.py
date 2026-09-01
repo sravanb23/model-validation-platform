@@ -110,12 +110,16 @@ class HistoricalVaREngine:
                 f"{len(relevant_returns)}."
             )
 
-        position_values = {
-            position.instrument_id:
-                position.market_value
-            for position
-            in portfolio.positions
-        }
+        position_values: dict[str, float] = {}
+
+        for position in portfolio.positions:
+            position_values[position.instrument_id] = (
+                position_values.get(
+                    position.instrument_id,
+                    0.0,
+                )
+                + position.market_value
+            )
 
         portfolio_pnl = pd.Series(
             0.0,
