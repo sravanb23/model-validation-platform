@@ -11,6 +11,9 @@ from model_validation_platform.risk.var.historical import (
 from model_validation_platform.risk.var.parametric import (
     ParametricVaREngine,
 )
+from model_validation_platform.risk.var.monte_carlo import (
+    MonteCarloVaREngine,
+)
 
 
 portfolio = Portfolio(
@@ -91,6 +94,18 @@ parametric = (
     )
 )
 
+monte_carlo = (
+    MonteCarloVaREngine(
+        min_observations=250
+    )
+    .calculate(
+        portfolio=portfolio,
+        returns=returns,
+        confidence_level=0.99,
+        simulation_count=100_000,
+        random_seed=42,
+    )
+)
 
 print()
 print("PORTFOLIO VaR METHOD COMPARISON")
@@ -131,6 +146,12 @@ print(
     f"{'Parametric':<20}"
     f"${parametric.var:>17,.2f}"
     f"${parametric.expected_shortfall:>21,.2f}"
+)
+
+print(
+    f"{'Monte Carlo':<20}"
+    f"${monte_carlo.var:>17,.2f}"
+    f"${monte_carlo.expected_shortfall:>21,.2f}"
 )
 
 print()
