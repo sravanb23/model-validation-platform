@@ -117,6 +117,71 @@ def test_quantlib_matches_primary_engine():
         .absolute_difference
         <= 0.01
     )
+    
+    assert (
+        primary_result.yield_to_maturity
+        == pytest.approx(
+            challenger_result.yield_to_maturity,
+            abs=1e-8,
+        )
+    )
+
+    assert (
+        primary_result.macaulay_duration
+        == pytest.approx(
+            challenger_result.macaulay_duration,
+            abs=1e-6,
+        )
+    )
+
+    assert (
+        primary_result.modified_duration
+        == pytest.approx(
+            challenger_result.modified_duration,
+            abs=1e-6,
+        )
+    )
+
+    assert (
+        primary_result.convexity
+        == pytest.approx(
+            challenger_result.convexity,
+            abs=1e-5,
+        )
+    )
+
+    assert (
+        primary_result.dv01
+        == pytest.approx(
+            challenger_result.dv01,
+            abs=0.01,
+        )
+    )
+
+    assert (
+        result.yield_comparison.passed
+        is True
+    )
+
+    assert (
+        result.macaulay_duration_comparison.passed
+        is True
+    )
+
+    assert (
+        result.modified_duration_comparison.passed
+        is True
+    )
+
+    assert (
+        result.convexity_comparison.passed
+        is True
+    )
+
+    assert (
+        result.dv01_comparison.passed
+        is True
+    )
 
     assert (
         result.overall_passed

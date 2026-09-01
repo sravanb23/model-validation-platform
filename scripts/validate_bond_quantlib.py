@@ -252,6 +252,85 @@ print(
 print()
 print("=" * 65)
 
+print()
+print("RISK ANALYTICS VALIDATION")
+print("-" * 65)
+
+comparisons = [
+    (
+        "Yield to Maturity",
+        validation.yield_comparison,
+        100.0,
+        "%",
+    ),
+    (
+        "Macaulay Duration",
+        validation.macaulay_duration_comparison,
+        1.0,
+        "",
+    ),
+    (
+        "Modified Duration",
+        validation.modified_duration_comparison,
+        1.0,
+        "",
+    ),
+    (
+        "Convexity",
+        validation.convexity_comparison,
+        1.0,
+        "",
+    ),
+    (
+        "DV01",
+        validation.dv01_comparison,
+        1.0,
+        "$",
+    ),
+]
+
+
+print(
+    f"{'Metric':<22}"
+    f"{'Primary':>14}"
+    f"{'Challenger':>14}"
+    f"{'Difference':>14}"
+    f"{'Status':>10}"
+)
+
+print("-" * 74)
+
+
+for (
+    label,
+    comparison,
+    scale,
+    suffix,
+) in comparisons:
+
+    primary_value = (
+        comparison.primary_value
+        * scale
+    )
+
+    challenger_value = (
+        comparison.challenger_value
+        * scale
+    )
+
+    difference = (
+        comparison.absolute_difference
+        * scale
+    )
+
+    print(
+        f"{label:<22}"
+        f"{primary_value:>14.8f}"
+        f"{challenger_value:>14.8f}"
+        f"{difference:>14.8f}"
+        f"{'PASS' if comparison.passed else 'FAIL':>10}"
+    )
+
 print(
     "OVERALL MODEL VALIDATION: "
     + (

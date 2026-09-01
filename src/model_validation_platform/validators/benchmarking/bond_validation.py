@@ -46,13 +46,38 @@ class BondBenchmarkResult(BaseModel):
     instrument_id: str
 
     price_comparison: MetricComparison
-    cash_flow_comparison: CashFlowComparison
+
+    yield_comparison: MetricComparison
+
+    macaulay_duration_comparison: (
+        MetricComparison
+    )
+
+    modified_duration_comparison: (
+        MetricComparison
+    )
+
+    convexity_comparison: MetricComparison
+
+    dv01_comparison: MetricComparison
+
+    cash_flow_comparison: (
+        CashFlowComparison
+    )
 
     @property
     def overall_passed(self) -> bool:
-        return (
-            self.price_comparison.passed
-            and self.cash_flow_comparison.passed
+
+        return all(
+            (
+                self.price_comparison.passed,
+                self.yield_comparison.passed,
+                self.macaulay_duration_comparison.passed,
+                self.modified_duration_comparison.passed,
+                self.convexity_comparison.passed,
+                self.dv01_comparison.passed,
+                self.cash_flow_comparison.passed,
+            )
         )
 
 
@@ -179,8 +204,21 @@ class BondBenchmarkValidator:
         bond: FixedRateBond,
         primary: BondAnalyticsResult,
         challenger: QuantLibBondResult,
+
         price_tolerance: float = 0.01,
+
+        yield_tolerance: float = 1e-8,
+
+        macaulay_duration_tolerance: float = 1e-6,
+
+        modified_duration_tolerance: float = 1e-6,
+
+        convexity_tolerance: float = 1e-5,
+
+        dv01_tolerance: float = 0.01,
+
         cash_flow_tolerance: float = 0.01,
+
     ) -> BondBenchmarkResult:
 
         if (
@@ -214,6 +252,75 @@ class BondBenchmarkValidator:
             )
         )
 
+        yield_comparison = (
+            self._compare_metric(
+                metric_name="Yield to Maturity",
+                primary_value=(
+                    primary.yield_to_maturity
+                ),
+                challenger_value=(
+                    challenger.yield_to_maturity
+                ),
+                tolerance=yield_tolerance,
+            )
+        )
+
+        macaulay_duration_comparison = (
+            self._compare_metric(
+                metric_name="Macaulay Duration",
+                primary_value=(
+                    primary.macaulay_duration
+                ),
+                challenger_value=(
+                    challenger.macaulay_duration
+                ),
+                tolerance=(
+                    macaulay_duration_tolerance
+                ),
+            )
+        )
+
+        modified_duration_comparison = (
+            self._compare_metric(
+                metric_name="Modified Duration",
+                primary_value=(
+                    primary.modified_duration
+                ),
+                challenger_value=(
+                    challenger.modified_duration
+                ),
+                tolerance=(
+                    modified_duration_tolerance
+                ),
+            )
+        )
+
+        convexity_comparison = (
+            self._compare_metric(
+                metric_name="Convexity",
+                primary_value=(
+                    primary.convexity
+                ),
+                challenger_value=(
+                    challenger.convexity
+                ),
+                tolerance=convexity_tolerance,
+            )
+        )
+
+        dv01_comparison = (
+            self._compare_metric(
+                metric_name="DV01",
+                primary_value=(
+                    primary.dv01
+                ),
+                challenger_value=(
+                    challenger.dv01
+                ),
+                tolerance=dv01_tolerance,
+            )
+        )
+
         cash_flow_comparison = (
             self._compare_cash_flows(
                 bond=bond,
@@ -228,9 +335,31 @@ class BondBenchmarkValidator:
             instrument_id=(
                 primary.instrument_id
             ),
+
             price_comparison=(
                 price_comparison
             ),
+
+            yield_comparison=(
+                yield_comparison
+            ),
+
+            macaulay_duration_comparison=(
+                macaulay_duration_comparison
+            ),
+
+            modified_duration_comparison=(
+                modified_duration_comparison
+            ),
+
+            convexity_comparison=(
+                convexity_comparison
+            ),
+
+            dv01_comparison=(
+                dv01_comparison
+            ),
+
             cash_flow_comparison=(
                 cash_flow_comparison
             ),
