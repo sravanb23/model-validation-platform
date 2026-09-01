@@ -75,14 +75,24 @@ class FixedRateBond(BaseModel):
         return self
 
     @staticmethod
+    def _is_month_end(
+        value: date,
+    ) -> bool:
+        return (
+            value.day
+            == monthrange(
+                value.year,
+                value.month,
+            )[1]
+        )
+
+
+    @staticmethod
     def _shift_months(
         value: date,
         months: int,
+        preserve_end_of_month: bool = False,
     ) -> date:
-        """
-        Shift a date by an integer number of months
-        while handling month-end dates.
-        """
 
         total_months = (
             value.year * 12
@@ -97,26 +107,27 @@ class FixedRateBond(BaseModel):
             total_months % 12
         ) + 1
 
-        day = min(
-            value.day,
-            monthrange(
-                year,
-                month,
-            )[1],
-        )
+        last_day = monthrange(
+            year,
+            month,
+        )[1]
+
+        if preserve_end_of_month:
+            day = last_day
+        else:
+            day = min(
+                value.day,
+                last_day,
+            )
 
         return date(
             year,
             month,
             day,
         )
-
     def coupon_dates(
         self,
     ) -> list[date]:
-        """
-        Generate contractual coupon-payment dates.
-        """
 
         months_per_coupon = (
             12 // self.coupon_frequency
@@ -124,14 +135,15 @@ class FixedRateBond(BaseModel):
 
         payment_dates: list[date] = []
 
-        current_date = (
-            self.maturity_date
+        current_date = self.maturity_date
+
+        preserve_end_of_month = (
+            self._is_month_end(
+                self.maturity_date
+            )
         )
 
-        while (
-            current_date
-            > self.issue_date
-        ):
+        while current_date > self.issue_date:
 
             payment_dates.append(
                 current_date
@@ -141,13 +153,15 @@ class FixedRateBond(BaseModel):
                 self._shift_months(
                     current_date,
                     -months_per_coupon,
+                    preserve_end_of_month=(
+                        preserve_end_of_month
+                    ),
                 )
             )
 
         return sorted(
             payment_dates
         )
-
     def cash_flows(
         self,
         valuation_date: date,
