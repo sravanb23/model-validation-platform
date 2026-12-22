@@ -2,6 +2,8 @@
 
 Financial model validation and risk analytics platform (Python + QuantLib).
 Plan and status of every feature: [ROADMAP.md](ROADMAP.md).
+Data sources, their terms and approvals: [DATA.md](DATA.md).
+Out of scope: consumer credit risk.
 
 ## Python environment
 
@@ -62,6 +64,7 @@ src/model_validation_platform/
 scripts/              runnable demos / live-data validation runs (not tests)
 tests/conftest.py     shared fixtures: real UST curve 2026-08-31 (inlined), synthetic flat curve
 tests/unit/           pytest suite, one file per module
+data/raw/, data/cache/   downloaded third-party data (gitignored, never committed)
 ```
 
 Separation rule of the architecture: `risk/` and `analytics_engine/`
@@ -100,6 +103,34 @@ compute; `validators/` judge. Validators may import primary code only to
    whose output is reproducible). Planned work goes in ROADMAP.md, not as
    claims in the README. Update the README in the same change that builds
    (or removes) a feature.
+
+## Data rules
+
+1. **Never commit downloaded third-party data.** Fetch it into `data/raw/`
+   (as downloaded) or `data/cache/` (parsed or derived); both are gitignored.
+   This covers test fixtures, Docker images, packages, and CI artifacts.
+   The only exception is data whose terms allow redistribution, recorded
+   as such in DATA.md (today: U.S. Treasury rates in `tests/conftest.py`).
+2. **Record sources and terms in [DATA.md](DATA.md)** before a source is
+   first used: URL, terms version and date checked, conditions (attribution,
+   rate limits, User-Agent), and what may be stored or published. Re-check
+   the terms when you start a task that uses the source.
+3. **Ask before publishing results from a new source or sending its data to
+   an AI service.** Log each approval in DATA.md. Until a source is approved,
+   its results stay out of README.md, reports and any public front end.
+4. Credentials and identifying headers (API keys, the SEC User-Agent) live
+   in `.env`, never in code or in git.
+
+## AI rules
+
+1. **The code computes every number; the AI never does.** AI output may
+   only reference stored results (by result ID), and every number in AI
+   text is checked against those results before it is shown or saved.
+2. **The core platform and its tests work without AI or API keys.** AI
+   features are optional extras, and tests of AI behaviour that need a
+   model are skipped (not failed) when no model is configured.
+3. The data rules apply: no third-party data goes to an AI service without
+   a logged approval in DATA.md.
 
 ## Conventions
 

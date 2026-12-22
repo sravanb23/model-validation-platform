@@ -7,6 +7,16 @@ Updated 2026-12-22 after:
 - task 1.0 (branch `task-1.0-coupon-date-nodes`);
 - the P2/P3 fixes (branch `fix-p2-p3-loglinear-bills`).
 The first two are green in CI on Ubuntu and Windows. **142 tests pass.**
+All three are merged into `main` (PR #1), where CI is green.
+
+Planning update 2026-12-22 (no code changed):
+- Phase 7 (real data from free sources), Phase 8 (front end), Phase 9
+  (reports and model inventory), Phase 10 (AI) and Phase 11 (the rest of the
+  product) were added. The order of work is at the start of section 3.
+- Source terms are recorded in [DATA.md](DATA.md).
+- New realism flags R1–R10 are in section 4, and the hosted-vs-local AI
+  comparison is in section 5.
+- **Out of scope:** consumer credit risk (section 6).
 
 Legend: ✅ built & tested · 🟡 partial · ❌ missing
 
@@ -151,6 +161,12 @@ Options to decide: (a) ask Tiingo in writing; (b) Power plan, with results
 kept out of the README; (c) another source, after checking its terms the
 same way. Phase 1 runs on labelled synthetic data until this is decided.
 
+**Update (planning, 2026-12-22):** real returns for VaR no longer need a
+stock-price vendor. The Ken French daily industry portfolios (task 7.1)
+allow published summary statistics and charts, but not redistribution (see
+DATA.md). **Single-stock prices are still open.** They are needed only for
+the real-data factor model (4.6) and for book-to-price in 7.8.
+
 ### D3. Factor model — 7 factors, synthetic first
 
 Labelled synthetic cross-section first. The factors are size, value,
@@ -256,7 +272,28 @@ and QuantLib's 1e-12 bootstrap accuracy. No tolerance was changed.
 ## 3. Build plan (in order)
 
 Each task is small and ends with its tests passing. Rules in
-[CLAUDE.md](CLAUDE.md) apply to every task.
+[CLAUDE.md](CLAUDE.md) apply to every task, including the data rules (DATA.md)
+and the AI rules.
+
+**Order of work.** Phase numbers are labels, not the order. Work goes:
+
+1. **Core** (claims 1–4, plus real data):
+   - Phase 1 tasks 1.1–1.5;
+   - Phase 7 data foundation 7.0, 7.1, 7.3;
+   - then 1.6 and 1.7;
+   - Phase 2, with 7.4 (FX) alongside 2.5–2.7;
+   - Phase 3, with 7.7 (crisis replay) after 3.4 and 7.6 (swap reality
+     check) after 2.5 and 7.5;
+   - Phase 4, with 7.8 before 4.6;
+   - Phase 5.
+2. **Front end:** Phase 8 (curves, bond check, VaR backtest first).
+3. **Reports and model inventory:** Phase 9.
+4. **AI:** Phase 10, as an optional layer.
+5. **The rest:** Phase 11 (what-if, monitoring, data quality, limits and
+   alerts, change tracking, P&L explain, counterparty exposure, Docker),
+   then the Phase 6 extras.
+
+A task may start only when every task in its *Depends on* line is done.
 
 ### Phase 0 — Integrity and plumbing (before any new features)
 
@@ -340,6 +377,16 @@ generic rolling-window forecaster over any of the 3 engines (window default
 *Done when:* tests prove there is no look-ahead (a huge shock planted at day *t*
 does not change the forecast for *t*), window length is respected, and all 3
 engines run through it.
+**Open decisions (asked 2026-12-22, not yet answered):**
+1. Location: `risk/var/rolling.py` (recommended: it computes) or `validators/backtesting/`.
+2. Whether to fold in 1.2 (ES series) now (recommended).
+3. P&L definition: static exposures with day *t* returns (recommended).
+4. Window: fixed sliding 250 (recommended) or expanding.
+5. Missing data: count 250 usable rows and fail clearly if too few
+   remain (recommended).
+6. Monte Carlo: 100K simulations in scripts, fewer in unit tests, seed =
+   base seed + day index.
+7. Confidence levels: 99% only, or 99% and 97.5%.
 
 **1.2 Rolling ES series.** Same runner records ES alongside VaR.
 *Done when:* tested for all 3 engines; ES ≥ VaR asserted on each date.
@@ -356,12 +403,21 @@ VaR is within *k* × the analytic Monte Carlo standard error of the quantile
 **1.5 Backtest all 3 methods** via a script and a report table (synthetic, labeled).
 *Done when:* the script runs end to end and an integration test covers a small window.
 
-**1.6 Real returns.** Loader for the price source chosen in D2 (Tiingo's
-free plan is ruled out). Unit tests use mocked responses; no raw vendor data
-is committed. A test fixture is allowed only if the source's terms permit
-storing it.
-*Done when:* the backtest runs on real data and the README states the source
-and date range.
+**1.6 Real returns: VaR method comparison on real history.** Run the 3
+methods (1.5) on a fixed-weight portfolio of Ken French daily industry
+portfolios (task 7.1; Tiingo's free plan is ruled out). Use rolling 250-day
+windows over the full history and report Kupiec, Christoffersen and LR_cc
+per method, for the full period and for the 2008 and March 2020
+sub-periods. Unit tests use mocked or synthetic files; no Ken French data
+is committed (no redistribution).
+*Depends on:* 1.1–1.5, 7.0, 7.1.
+*Done when:*
+- The script reproduces its table from the cached file, whose SHA-256 is
+  recorded in the manifest.
+- An integration test covers the pipeline on a labelled synthetic file of
+  the same format.
+- The README shows the table **only after** publishing is approved in
+  DATA.md, citing the library and the date range.
 
 **1.7 (Go further) ES backtest.** Acerbi–Szekely Z2 test, plus Basel
 traffic-light zones for VaR.
@@ -420,6 +476,9 @@ carry formula).
 **3.4 Stress scenarios (≥10).** `risk/stress/`: parallel ±100/±200bp,
 steepener, flattener, key-rate 2Y/10Y, equity −20%, vol +50%, combined
 risk-off, plus 2 historical (2008, March 2020) when real data exists.
+The historical scenarios are built in task 7.7. Volatility shock sizes for
+*published* scenarios come from the realized volatility of Ken French returns
+or are stated assumptions, not from VIX (flag R1).
 *Done when:* each scenario is a tested object applied to a full-revaluation
 portfolio.
 
@@ -453,7 +512,14 @@ stated statistical tolerance.
 contributions (Euler).
 *Done when:* contributions sum to total variance to 1e-10.
 
-**4.6 (Optional) Real US data** — EDGAR fundamentals + SIC industries + prices.
+**4.6 (Optional) Real US data.** EDGAR fundamentals (7.8), SIC
+industries, and prices from the source still open in D2. US issuers only:
+the non-US country factor stays synthetic unless a free non-US source is
+found (flag R3).
+*Depends on:* 4.1–4.5, 7.8, D2.
+*Done when:* exposures are built point-in-time (by filing date, tested for
+no look-ahead), and the decomposition runs on one real date with the source
+cited.
 
 ### Phase 5 — XML batch, optimization, CI pipeline (claim 4)
 
@@ -480,6 +546,475 @@ constraints are respected in tests.
 - 6.1 Filtered historical simulation / EWMA volatility VaR.
 - 6.2 Student-t / fat-tailed Monte Carlo; full-revaluation MC.
 - 6.3 Key-rate durations; clean price / accrued interest.
-- 6.4 Auto-generated validation report (findings, limitations, PASS/FAIL).
-- 6.5 API endpoints for pricing, VaR and batch requests.
+- 6.4 ~~Auto-generated validation report~~: superseded by 9.3.
+- 6.5 ~~API endpoints for pricing, VaR and batch requests~~: superseded by
+  8.2 (curves, bond check, VaR backtest) and 11.1 (what-if). Batch requests
+  over the API come after 5.2.
 - 6.6 Property-based tests (`hypothesis`) for pricers and VaR invariants.
+
+### Phase 7 — Real data from free sources
+
+Terms for every source are in [DATA.md](DATA.md), checked 2026-12-22.
+Re-check them when a task starts. No downloaded data is committed. Unit
+tests use mocked responses or labelled synthetic files in the source's
+format.
+
+**7.0 Data plumbing.** A download helper that:
+- writes only under `data/raw/<source>/`;
+- writes a manifest next to each file: URL, UTC time, SHA-256, terms version;
+- refuses paths outside the gitignored folders.
+Also:
+- add the required notices to the README (the FRED notice, missing today);
+- read the remaining Treasury policy pages and record the result in DATA.md.
+*Depends on:* nothing.
+*Done when:*
+- Mocked-HTTP tests check the manifest fields and the path guard.
+- A test runs `git check-ignore` on `data/raw/x` and `data/cache/x`.
+- The FRED notice is in the README.
+
+**7.1 Ken French loader.** Parse the daily industry-portfolio and factor
+ZIP/CSV files:
+- multiple header blocks;
+- percent → decimal at the boundary;
+- the −99.99 / −999 missing-value codes;
+- dates in `YYYYMMDD` form.
+*Depends on:* 7.0.
+*Done when:*
+- Tests on a synthetic file built inside the test, in the real layout,
+  cover parsing, the percent conversion (known answer), missing codes and
+  a malformed file.
+- A script fetches the real files into `data/raw/ken_french/`.
+
+**7.2 Reserved.** Real-history VaR comparison is task 1.6.
+
+**7.3 New York Fed SOFR loader.** Load the overnight SOFR history, plus the
+published 30/90/180-day averages and the SOFR Index. Read the Markets API
+terms first (DATA.md says they are unchecked).
+*Depends on:* 7.0.
+*Done when:*
+- Mocked tests pass, including the percent → decimal conversion.
+- **Known answer:** our own compounding of daily SOFR (ACT/360, business
+  days, weekend rates carried) reproduces the NY Fed's published 30-day
+  average to its published 5 decimal places on at least 20 test dates.
+- Output carries the NY Fed notice.
+
+**7.4 ECB FX loader, FX risk and FX forwards.** Load the euro reference
+rates and derive USD cross rates, labelled "modified" as the ECB terms
+require. Add FX positions to the portfolio and FX to the VaR risk factors.
+Price FX forwards by covered interest parity, F = S · DF_foreign / DF_domestic.
+The EUR discount curve is a labelled assumption unless an ECB rate source
+(€STR or the ECB Data Portal) is terms-checked first.
+*Depends on:* 7.0, 2.1.
+*Done when:*
+- Loader tests pass, including the cross-rate known answer.
+- A forward has a known answer and an independent challenger (QuantLib
+  `FxForward` or a hand formula outside the primary).
+- FX VaR is tested on a two-asset case with a closed-form parametric answer.
+
+**7.5 DTCC terms check (blocked, needs a browser).** Read the PPD terms
+and record in DATA.md:
+- whether historical files can be downloaded and automated;
+- how far back they go;
+- whether derived statistics may be published.
+*Depends on:* nothing (owner or browser access).
+*Done when:* DATA.md has a verdict. If use is not allowed, 7.6 becomes
+local-only or is dropped, and that is written here.
+
+**7.6 Swap-rate reality check.** Compare our model's par SOFR swap rates
+(2.5) with the median traded SOFR OIS par rate per tenor on the same date.
+Report trade count and IQR for each tenor.
+*Depends on:* 2.5, 7.3, 7.5.
+*Done when:*
+- A per-tenor table shows model vs traded rates, with every difference
+  explained. A Treasury-proxy curve differs from swaps by the swap spread,
+  so it is reported as a measured basis, not a pass (flag R2).
+- If a curve is fitted to traded swaps, it is tested out of sample (fit
+  on some tenors or days, compare on others), never on the trades it was
+  fitted to.
+- A test on a synthetic trades file of the same format passes.
+
+**7.7 Crisis replay: 2008 and March 2020.** Historical scenarios built
+from actual daily moves over stated windows:
+- 2008-09-01 to 2008-12-31;
+- 2020-02-19 to 2020-04-30.
+The moves are Treasury curve changes, Ken French equity returns and ECB FX
+rates, applied to the full-revaluation portfolio (2.7). Also report how each
+VaR method's exceptions cluster in each window. There is no SOFR or DTCC
+data in 2008 (flag R4). VIX is used only locally (R1).
+*Depends on:* 3.4, 2.7, 7.1, 7.4, 1.6.
+*Done when:*
+- **Known answer:** replaying a linear portfolio of Ken French portfolios
+  gives exactly the weighted sum of the actual returns.
+- The windows and sources are in the output.
+- Results are published only after the approval in DATA.md.
+
+**7.8 SEC EDGAR fundamentals loader.** Read the bulk `companyfacts.zip` and
+the JSON API. Requirements:
+- a rate limiter of at most 10 requests/second;
+- a User-Agent read from `.env`, with an error if it is missing;
+- a point-in-time view keyed by *filing* date.
+*Depends on:* 7.0.
+*Done when:*
+- Mocked tests cover the limiter and the missing User-Agent error.
+- **Known answer:** a later restatement does not leak into an earlier date.
+
+**7.9 VIX loader (local only).** Load the Cboe CSV into `data/raw/cboe/`.
+Outputs carry `publishable=False`, and the report and README builders
+refuse them (R1).
+*Depends on:* 7.0, and 9.3 for the refusal check.
+*Done when:* loader tests pass on a mocked CSV, and a test shows a VIX-derived
+result is refused by the publisher.
+
+### Phase 8 — Front end (FastAPI + React)
+
+The front end does **no financial calculation**: it shows what the API
+returns. The first views are curves, the bond check and the VaR backtest.
+
+**8.0 Decisions.**
+- React tooling: Vite + TypeScript is suggested.
+- Chart library.
+- Results served precomputed from the database, or computed on request.
+*Done when:* the choices are recorded here.
+
+**8.1 Run store.** Persist every validation run:
+- inputs and their hash;
+- data manifests (7.0);
+- git SHA and model version;
+- outputs, each with a stable result ID.
+Phases 9, 10 and 11 build on this.
+*Depends on:* existing `database/`.
+*Done when:* tests write and read a run, and re-running the same inputs on
+the same code gives identical outputs.
+
+**8.2 API endpoints:** `/curves/{date}`, `/bond-check`, `/var-backtest`,
+with Pydantic response models. Each response carries the synthetic label
+and source attribution.
+*Depends on:* 8.1.
+*Done when:* `TestClient` tests cover normal, not-found and invalid-input
+cases with no network access, and the OpenAPI schema is generated.
+
+**8.3 React app scaffold** in `frontend/`. Add a CI job for lint,
+type-check and unit tests (Vitest).
+*Depends on:* 8.0.
+*Done when:* the CI job is green.
+
+**8.4 Curve view:** par, primary zero and challenger zero curves; a node
+table with per-node pass/fail.
+*Depends on:* 8.2, 8.3.
+*Done when:* component tests with a mocked API show the displayed values
+equal the API values.
+
+**8.5 Bond check view:** primary vs challenger price, per-cash-flow
+discount factors, and the gap.
+*Depends on:* 8.2, 8.3.
+*Done when:* component tests pass.
+
+**8.6 VaR backtest view:**
+- VaR series against P&L, with exceptions marked;
+- Kupiec, Christoffersen and LR_cc results;
+- synthetic and source badges.
+*Depends on:* 8.2, 8.3, 1.3.
+*Done when:* component tests pass.
+
+**8.7 End-to-end test** (Playwright) of the three views against a seeded
+backend.
+*Depends on:* 8.4–8.6.
+*Done when:* it runs in CI.
+
+### Phase 9 — Validation reports and model inventory
+
+**9.1 Model inventory.** Each model record holds:
+- ID, name, primary or challenger, owner, version;
+- status: in development / validated / conditionally approved / rejected /
+  retired;
+- last validation date;
+- open issues.
+Every primary and challenger in the code is registered.
+*Depends on:* 8.1.
+*Done when:* tests cover registration, the last validation date updating
+automatically from a run, and the open-issue count.
+
+**9.2 Findings tracker.** Findings with severity, status, linked model and
+linked tests. Import P1–P3 from the findings register as closed.
+*Depends on:* 9.1.
+*Done when:* tests cover the status lifecycle, and the inventory shows
+open-issue counts.
+
+**9.3 Validation report generator (deterministic, no AI).** Sections:
+method, assumptions, tests (pass/fail from the run store), findings,
+limitations, and data sources with their DATA.md attribution. Output is
+Markdown and HTML.
+*Depends on:* 8.1, 9.2.
+*Done when:*
+- A report for the bond challenger is generated and snapshot-tested.
+- A test parses every number in the report and finds it in the run store.
+- Synthetic labels carry through, and unapproved sources are refused.
+
+**9.4 Inventory and report views** in the front end.
+*Depends on:* 8.3, 9.1–9.3.
+*Done when:* component tests pass.
+
+### Phase 10 — AI (optional layer)
+
+Rules (CLAUDE.md):
+- The code computes every number; the AI never does.
+- The core platform and its tests work without AI or API keys.
+- No third-party data goes to an AI service without approval logged in
+  DATA.md.
+
+**10.0 Decisions.**
+- Hosted or local model, or both behind one interface. See section 5.
+- A monthly budget.
+- Whether our own computed results (containing no raw third-party data)
+  may be sent to a hosted service.
+- Pass thresholds for 10.2–10.5, **set before the first evaluation run
+  and never tuned afterwards.**
+*Done when:* the decisions are recorded here, and costs are measured on the
+10.6 sample instead of estimated.
+
+**10.1 AI boundary package (`ai/`).**
+- A provider interface with hosted, local and fake implementations.
+- A placeholder format: AI text refers to `{{r:<result_id>}}` and code
+  fills in the values.
+- A numeric checker.
+- With no provider configured, AI features are off.
+*Depends on:* 8.1.
+*Done when:*
+- A CI job with no keys and no AI packages runs the full core suite green.
+- Checker tests reject a planted wrong number, a unit mismatch (bp vs %),
+  a rounding change and a number with no matching result.
+
+**10.6 AI test harness** (built right after 10.1).
+- Versioned evaluation sets of our own text (no third-party data).
+- A fake provider for deterministic CI tests.
+- A live evaluation script, run by hand, that records score, tokens and
+  cost per case.
+*Depends on:* 10.1.
+*Done when:* fake-provider tests run in CI on both operating systems, and
+the live script prints score and cost.
+
+**10.2 Report drafting.** The AI writes the narrative around a 9.3 report,
+using placeholders only. The checker blocks any literal number that does
+not match a stored result.
+*Depends on:* 9.3, 10.1, 10.6.
+*Done when:* on the evaluation set, 100% of shown numbers trace to results
+(a hard gate), and a quality score against a written rubric is recorded.
+
+**10.3 Discrepancy investigator.** An agent with read-only tools that are
+our own code:
+- reprice with a stated convention;
+- per-cash-flow diff;
+- curve-node diff;
+- day-count and date checks.
+It chooses which to run and explains the result. Every claim in its
+explanation must cite a tool result.
+*Depends on:* 10.1, 10.6, 3.1.
+*Done when:* against the 10.0 threshold, it identifies the root-cause
+category on:
+- planted errors: wrong day count, shifted date, perturbed curve node,
+  wrong compounding, dropped bill quote;
+- **both known cases:** the $585.07 gap (30/360 vs ACT/ACT ISMA) and the
+  $106.46 gap (P1, nominal vs actual time axis).
+
+**10.4 Q&A over stored results.** Answers come from structured queries on
+the run store (tools, not free text), cite result IDs, and **refuse when no
+result exists**.
+*Depends on:* 8.1, 10.1, 10.6.
+*Done when:* an evaluation set of questions with known answers, including
+unanswerable ones, meets the 10.0 threshold, with 100% refusal on the
+unanswerable ones.
+
+**10.5 Plain English → XML requests.** The AI produces an XML request.
+Every request is validated against the XSD (5.1) before anything runs;
+invalid requests come back with the validator error. Expensive runs need
+confirmation.
+*Depends on:* 5.1, 5.2, 10.1, 10.6.
+*Done when:* 100% of executed requests pass the XSD, and semantic accuracy
+on the evaluation set meets the 10.0 threshold.
+
+### Phase 11 — The rest of the product
+
+**11.1 What-if tool** for rate shocks (parallel, twist, key-rate) and
+volatility shocks, through the stress engine (3.4), in the API and UI.
+*Depends on:* 3.4, 2.7, 8.2.
+*Done when:*
+- A what-if result equals the stress-engine result for the same shock.
+- A +1bp parallel shock matches −DV01 within a derived convexity bound.
+
+**11.2 Daily monitoring.** One idempotent command runs a given date:
+fetch new data, run the curve and cross-source checks, update VaR
+exceptions, and write the run store.
+- A failing source is reported and doesn't stop the others.
+- Scheduling is local (flag R7).
+*Depends on:* 7.0, 8.1.
+*Done when:* tests with mocked sources cover the success, partial-failure
+and re-run cases.
+
+**11.3 Data-quality view:** per source and date, show arrival, staleness,
+missing tenors, jumps and cross-source differences.
+*Depends on:* 11.2, 8.3.
+*Done when:* planted stale, missing and spike data are each flagged in tests.
+
+**11.4 Model limits and alerts.** Limits are configured, each with a
+written justification:
+- challenger gap above $0.01;
+- Basel red zone;
+- data more than one business day stale;
+- VaR utilization.
+A breach creates an alert record. Email or webhook delivery is off by
+default.
+*Depends on:* 9.1, 11.2.
+*Done when:* every limit type is tested with a breach and a non-breach.
+
+**11.5 Model change tracking.** Each run records git SHA, model version and
+config hash. A changed primary flips its inventory status to "revalidation
+required" and links the golden-file diff (3.6).
+*Depends on:* 9.1, 3.6.
+*Done when:* a test bumps a model version and sees the status flip.
+
+**11.6 P&L explain.** Split day-over-day P&L into time/carry, curve
+(parallel and key-rate), volatility, FX and an unexplained residual, two
+ways: risk-based (Greeks) and revaluation-based (step-wise). The portfolio
+is labelled synthetic (R10).
+*Depends on:* 2.7, 6.3, 8.1.
+*Done when:*
+- **Known answer:** for a bond, revaluation components plus residual equal
+  the actual P&L exactly.
+- The risk-based residual is tested to shrink with the move size and grow
+  with convexity.
+
+**11.7 Counterparty exposure on swaps.** EE, EPE and PFE (97.5%) for
+uncollateralized swaps, from simulated rates (1-factor Hull-White). The
+parameters are **labelled assumptions**, because calibration data
+(swaption volatilities) is not free (R6).
+*Depends on:* 2.5, 3.2.
+*Done when:*
+- **Known answer:** for a single-period forward, simulated EE matches the
+  Bachelier formula within a derived Monte Carlo standard error.
+- PFE ≥ EE at every date.
+
+**11.8 Docker setup.** Docker Compose for the API and the built front end,
+with a SQLite volume. `data/` is mounted from the host, never copied into
+the image.
+*Depends on:* 8.2, 8.3.
+*Done when:*
+- `docker compose up` serves both.
+- CI builds the image.
+- A test checks the image contains nothing under `data/raw` or `data/cache`.
+
+---
+
+## 4. Planning flags (round 2, 2026-12-22)
+
+Items that are unrealistic as worded, need paid data, or need a decision.
+
+- **R1. Cboe VIX can't be published.** Cboe's terms allow personal,
+  non-commercial use only; publishing derived numbers or charts needs
+  Cboe's written consent and a licence. The same applies through FRED
+  (`VIXCLS` is marked copyrighted). VIX is also not option *prices*: it
+  is one 30-day implied volatility on the S&P 500, with no smile and no
+  strikes. So "option tests" with VIX means pricing at a VIX-level
+  volatility (an input scenario), not checking a pricer against the
+  market. Plan:
+  - VIX work stays local (7.9);
+  - published volatility shocks come from realized volatility or stated
+    assumptions;
+  - option pricers are checked against challengers (3.2), not market data.
+- **R2. No free SOFR swap curve.** The NY Fed publishes only overnight
+  SOFR and averages; OIS and futures quotes are paid data. A Treasury proxy
+  curve differs from swap rates by the swap spread, which can be tens of
+  basis points and of either sign. So the "swap rate reality check"
+  measures and explains a basis; it cannot pass at a tight tolerance.
+  Fitting a curve to DTCC trades and comparing it with the same trades
+  would be circular, so 7.6 requires an out-of-sample test. DTCC's terms
+  are also unverified (7.5).
+- **R3. A Barra-style model on real data is only partly possible for free.**
+  - Ken French gives factor *return series*, not the per-stock exposures
+    a cross-sectional model estimates.
+  - EDGAR gives fundamentals but no prices (D2 is still open).
+  - EDGAR covers mostly US filers.
+  So the real-data model (4.6) is US-only and optional, and the non-US
+  country factor stays synthetic. Ken French factors can still serve as a
+  time-series sanity check on the synthetic model's style factors.
+- **R4. The 2008 replay is rates, equities and FX only.** SOFR starts in
+  2018. DTCC public swap data starts after the post-2012 reporting rules
+  (to be confirmed in 7.5). LIBOR history is licensed (ICE).
+- **R5. Scope.** Front end, reports and inventory, AI and the eight
+  Phase 11 items are each multi-week efforts part-time. React and
+  Playwright add a Node toolchain and a second CI surface. The core
+  (Phases 1–5 and 7) should be finished first, as ordered.
+- **R6. Counterparty exposure parameters are assumptions.** Calibrating
+  Hull-White needs swaption or cap volatilities, which are paid data.
+  Exposures will be labelled as computed under assumed parameters, without
+  collateral or netting beyond a single netting set.
+- **R7. Daily monitoring on GitHub Actions doesn't fit the data rules.**
+  Runners are ephemeral, and uploading fetched data as artifacts would
+  redistribute it. An always-on host costs money. Plan: a local scheduled
+  run, with only approved, derived results ever published.
+- **R8. "AI checks every number" holds only by design.** Numbers a model
+  writes as free text can't be trusted, so the AI writes placeholders
+  and code inserts and checks the values (10.1). "Tests that validate the
+  AI" measure behaviour on evaluation sets; they don't prove correctness.
+  Thresholds are fixed before runs (10.0).
+- **R9. The Ken French permission "may be rescinded".** Results published
+  from it may have to come down. No test or core feature may depend on
+  having the files.
+- **R10. P&L explain and exposure use a synthetic portfolio.** With no
+  real positions, the portfolio is labelled synthetic even when the market
+  data is real.
+
+## 5. AI options: hosted vs local (for decision 10.0)
+
+**Hosted (Anthropic API).** List prices per million tokens, from the
+Claude API reference cached 2026-11-03. Re-check the live pricing page
+before deciding.
+
+| Model | Input $/MTok | Output $/MTok | Notes |
+|---|---:|---:|---|
+| Claude Opus 5.5 (`claude-opus-5-5`) | 4.00 | 20.00 | Cache reads $0.20/MTok |
+| Claude Sonnet 5.5 (`claude-sonnet-5-5`) | 2.00 | 10.00 | Cache reads $0.10/MTok |
+| Claude Haiku 5.5 (`claude-haiku-5-5`) | 0.10 | 0.50 | Prompts up to 100K tokens; $0.50 / $2.50 above that |
+
+The Message Batches API costs 50% of list price, for non-urgent jobs such
+as overnight report drafting. Prompt caching cuts the cost of repeated
+context (system prompt, XSD, tool definitions).
+
+**Estimated cost per task.** The token counts below are assumptions, to be
+replaced by measurements in 10.0/10.6.
+
+| Task | Assumed tokens | Opus 5.5 | Sonnet 5.5 | Haiku 5.5 |
+|---|---|---:|---:|---:|
+| Report draft (10.2) | 30K in, 4K out | ~$0.20 | ~$0.10 | ~$0.005 |
+| Investigator run (10.3) | 15 turns: 300K in (90% cache reads), 15K out | ~$0.50 | ~$0.25 | ~$0.02 |
+| Q&A answer (10.4) | 8K in, 0.5K out | ~$0.04 | ~$0.02 | ~$0.001 |
+| NL → XML (10.5) | 6K in, 1K out | ~$0.04 | ~$0.02 | ~$0.001 |
+
+Example month: 20 reports, 50 investigations, 500 questions, 200 XML
+requests. That comes to roughly $58 on Opus 5.5, $29 on Sonnet 5.5 or $2 on
+Haiku 5.5, at list price before batch discounts.
+
+**Local (open-weight models via llama.cpp or Ollama).**
+- No per-token fee; the cost is hardware, power and setup time.
+- Data never leaves the machine, which helps with the data rules: no
+  approval is needed to send data to a service.
+- Rough hardware: quantized ~7–9B models run on 16 GB RAM (slowly on CPU)
+  or an 8 GB GPU; ~30B models need about a 24 GB GPU; 70B-class models
+  need 48 GB+ of GPU memory.
+- This machine's GPU has not been checked.
+- Smaller local models are generally weaker at multi-step tool use (10.3)
+  and long, faithful drafting (10.2).
+- Placeholders and XSD validation catch wrong numbers and malformed XML
+  whichever model is used, but not weak reasoning.
+
+**Suggestion for 10.0 (the owner decides):**
+- Build the provider interface first (10.1).
+- Run the 10.6 evaluation sets on one hosted and one local option.
+- Choose per task on measured score and cost.
+- A likely split: hosted for the investigator and report drafting; local
+  is plausible for Q&A and NL → XML, where tools and the XSD constrain the
+  output.
+
+## 6. Out of scope
+
+- **Consumer credit risk** (scorecards, PD/LGD on consumer loans, bureau
+  data). Not planned, and no consumer credit data is to be collected.
