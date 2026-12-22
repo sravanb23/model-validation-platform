@@ -74,6 +74,10 @@ def test_script_prints_all_six_cases(script_output):
     assert set(_rows(script_output)) == set(EXPECTED)
 
 
+def test_script_reports_no_conditional_coverage_warnings(script_output):
+    assert "Warnings: none" in script_output
+
+
 @pytest.mark.parametrize("case", sorted(EXPECTED))
 def test_script_table_values(script_output, case):
     fields = _rows(script_output)[case]

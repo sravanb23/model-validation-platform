@@ -10,7 +10,7 @@ The first two are green in CI on Ubuntu and Windows.
 All three are merged into `main` (PR #1), where CI is green.
 Task 1.1 (with 1.2) followed on branch `task-1.1-rolling-var` (merged,
 PR #3), then 1.3 and 1.5 on branch `task-1.3-1.5-conditional-coverage`.
-**208 tests pass.**
+**214 tests pass.**
 
 Planning update 2026-12-22 (no code changed):
 - Phase 7 (real data from free sources), Phase 8 (front end), Phase 9
@@ -408,7 +408,11 @@ Done in `validators/backtesting/conditional_coverage.py`, reported by
 `VaRBacktester`. LR_uc is Kupiec on all T days and LR_ind is Christoffersen on
 the T − 1 transitions; the convention was fixed before any result was seen.
 p = exp(−LR_cc/2) (2 df) is asserted exactly. `overall_passed` is unchanged
-(Kupiec and independence); LR_cc has its own verdict.
+(Kupiec and independence); LR_cc has its own verdict. When LR_cc fails
+while both component tests pass, the result sets
+`conditional_coverage_warning` and adds a message to `warnings` (owner
+decision, tested on a synthetic borderline case: LR_uc 3.03 and LR_ind 3.10
+pass, LR_cc 6.13 fails).
 
 **1.4 MC vs parametric convergence test.** With the same inputs, assert MC
 VaR is within *k* × the analytic Monte Carlo standard error of the quantile

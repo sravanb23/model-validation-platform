@@ -60,7 +60,10 @@ Sources:
 - Historical and parametric counts are also in `tests/unit/test_rolling_var.py`.
 
 Conditional coverage is LR_uc + LR_ind with 2 degrees of freedom: Kupiec on
-all days plus independence on the day-to-day transitions.
+all days plus independence on the day-to-day transitions. The overall
+verdict is still Kupiec and independence; when conditional coverage fails
+while both of those pass, the backtest raises a warning instead (none of the
+six cases above does).
 
 On normal data, Monte Carlo with normal draws estimates the same quantile
 as the parametric method, so their exception counts match. Monte Carlo is a

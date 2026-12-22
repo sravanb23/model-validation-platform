@@ -81,6 +81,8 @@ header = (
 print(header)
 print("-" * len(header))
 
+warnings = []
+
 for method in VAR_METHODS:
     run = forecaster.run(portfolio=portfolio, returns=returns, method=method)
 
@@ -95,6 +97,11 @@ for method in VAR_METHODS:
 
         var = result.var_series()
         es = result.expected_shortfall_series()
+
+        warnings += [
+            f"{method} {result.confidence_level:.1%}: {text}"
+            for text in backtest.warnings
+        ]
 
         print(
             f"{method:<12} {result.confidence_level:>6.1%} "
@@ -113,6 +120,11 @@ for method in VAR_METHODS:
             f"{var.mean():>10,.0f} {es.mean():>10,.0f} "
             f"{'yes' if (es >= var).all() else 'NO':>8}"
         )
+
+print()
+print("Warnings: " + ("none" if not warnings else ""))
+for text in warnings:
+    print(f"  - {text}")
 
 print()
 print(
