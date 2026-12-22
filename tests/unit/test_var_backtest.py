@@ -139,3 +139,72 @@ def test_no_overlap_is_rejected():
 
     with pytest.raises(ValueError, match="No aligned"):
         _run(pnl, var)
+
+
+# ---------------------------------------------------------------------------
+# Conditional-coverage warning (owner decision: overall_passed unchanged)
+# ---------------------------------------------------------------------------
+
+# SYNTHETIC pattern at 97.5%: 11 exceptions in 250 days, two back-to-back
+# pairs. Kupiec LR 3.0301 (pass), independence LR 3.0998 (pass), but
+# conditional coverage LR 6.1299, p = 0.0467 (fail at 5%).
+BORDERLINE_EXCEPTIONS = [10, 11, 50, 51, 110, 130, 150, 170, 190, 210, 230]
+
+
+def _run_borderline(significance_level=0.05):
+    pnl, var = _synthetic_series(250, BORDERLINE_EXCEPTIONS)
+    return VaRBacktester().run(
+        model_name="SYNTHETIC_TEST_MODEL",
+        realized_pnl=pnl,
+        var_forecasts=var,
+        confidence_level=0.975,
+        significance_level=significance_level,
+    )
+
+
+def test_warning_when_only_conditional_coverage_fails():
+    result = _run_borderline()
+
+    assert result.kupiec.passed is True
+    assert result.christoffersen.passed is True
+    assert result.conditional_coverage.passed is False
+    assert result.kupiec.likelihood_ratio == pytest.approx(3.0301, abs=5e-5)
+    assert result.christoffersen.likelihood_ratio == pytest.approx(3.0998, abs=5e-5)
+    assert result.conditional_coverage.p_value == pytest.approx(0.0467, abs=5e-5)
+
+    assert result.overall_passed is True
+    assert result.conditional_coverage_warning is True
+    assert len(result.warnings) == 1
+    assert "Conditional coverage fails" in result.warnings[0]
+
+
+def test_warning_is_serialized_with_the_result():
+    dumped = _run_borderline().model_dump()
+
+    assert dumped["conditional_coverage_warning"] is True
+    assert len(dumped["warnings"]) == 1
+
+
+def test_no_warning_when_everything_passes():
+    result = _run(*_synthetic_series(250, [20, 80, 140, 200]))
+
+    assert result.conditional_coverage.passed is True
+    assert result.conditional_coverage_warning is False
+    assert result.warnings == []
+
+
+def test_no_warning_when_a_component_test_already_fails():
+    # Clustered: independence fails, so the failure is already visible.
+    result = _run(*_synthetic_series(250, [100, 101, 102, 103, 104]))
+
+    assert result.christoffersen.passed is False
+    assert result.conditional_coverage.passed is False
+    assert result.conditional_coverage_warning is False
+    assert result.warnings == []
+
+
+def test_no_warning_at_a_looser_significance_where_cc_passes():
+    result = _run_borderline(significance_level=0.01)
+
+    assert result.conditional_coverage.passed is True
+    assert result.conditional_coverage_warning is False
