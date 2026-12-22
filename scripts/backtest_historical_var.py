@@ -1,6 +1,9 @@
-import numpy as np
 import pandas as pd
 
+from model_validation_platform.market_data.synthetic import (
+    print_synthetic_banner,
+    synthetic_normal_returns,
+)
 from model_validation_platform.instruments.portfolio import (
     Portfolio,
     Position,
@@ -44,33 +47,22 @@ portfolio = Portfolio(
 # market data.
 # -------------------------------------------------
 
-rng = np.random.default_rng(
-    seed=42
-)
-
 observation_count = 1000
 
-
-returns = pd.DataFrame(
-    {
-        "ASSET_A": rng.normal(
-            0.0001,
-            0.010,
-            observation_count,
-        ),
-
-        "ASSET_B": rng.normal(
-            0.0001,
-            0.015,
-            observation_count,
-        ),
+returns = synthetic_normal_returns(
+    assets={
+        "ASSET_A": (0.0001, 0.01),
+        "ASSET_B": (0.0001, 0.015),
     },
-    index=pd.date_range(
-        start="2022-01-03",
-        periods=observation_count,
-        freq="B",
-    ),
+    observations=observation_count,
+    seed=42,
+    start="2022-01-03",
 )
+
+print_synthetic_banner(
+    "i.i.d. normal returns and a made-up 2-asset portfolio"
+)
+print(returns.attrs["source"])
 
 
 # -------------------------------------------------

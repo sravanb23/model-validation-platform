@@ -157,6 +157,10 @@ validation = validator.validate(
 # Report
 # -------------------------------------------------
 
+print(
+    "Curve: real U.S. Treasury par yields. "
+    "Bond: SYNTHETIC (hypothetical terms, not a real security)."
+)
 print()
 print(
     "FIXED-RATE BOND MODEL VALIDATION"

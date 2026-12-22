@@ -1,6 +1,7 @@
-import numpy as np
-import pandas as pd
-
+from model_validation_platform.market_data.synthetic import (
+    print_synthetic_banner,
+    synthetic_normal_returns,
+)
 from model_validation_platform.instruments.portfolio import (
     Portfolio,
     Position,
@@ -41,34 +42,22 @@ portfolio = Portfolio(
 )
 
 
-rng = np.random.default_rng(
-    42
-)
-
 observations = 1000
 
-
-returns = pd.DataFrame(
-    {
-        "BOND_5Y": rng.normal(
-            0.0001,
-            0.004,
-            observations,
-        ),
-
-        "BOND_10Y": rng.normal(
-            0.0001,
-            0.006,
-            observations,
-        ),
-
-        "EQUITY_INDEX": rng.normal(
-            0.0003,
-            0.012,
-            observations,
-        ),
-    }
+returns = synthetic_normal_returns(
+    assets={
+        "BOND_5Y": (0.0001, 0.004),
+        "BOND_10Y": (0.0001, 0.006),
+        "EQUITY_INDEX": (0.0003, 0.012),
+    },
+    observations=observations,
+    seed=42,
 )
+
+print_synthetic_banner(
+    "i.i.d. normal returns and a made-up 3-asset portfolio"
+)
+print(returns.attrs["source"])
 
 
 historical = (
