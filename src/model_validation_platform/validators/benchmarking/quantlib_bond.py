@@ -4,17 +4,25 @@ from datetime import date
 import QuantLib as ql
 from pydantic import BaseModel
 
-from model_validation_platform.analytics_engine.curves.zero_curve import (
-    ZeroRateCurve,
-)
 from model_validation_platform.instruments.fixed_income.bond import (
     FixedRateBond,
+)
+from model_validation_platform.market_data.schemas.yield_curve import (
+    YieldCurve,
+)
+from model_validation_platform.validators.benchmarking.quantlib_curve import (
+    QuantLibParCurveChallenger,
 )
 
 
 class ChallengerCashFlow(BaseModel):
     payment_date: date
     total_amount: float
+
+    # Challenger discount factor at the payment
+    # date, kept so price differences can be
+    # localized flow by flow.
+    discount_factor: float
 
 
 class QuantLibBondResult(BaseModel):
@@ -46,18 +54,43 @@ class QuantLibBondResult(BaseModel):
 
 class QuantLibBondChallenger:
     """
-    QuantLib adapter used as an independent
-    challenger implementation.
+    Independent QuantLib challenger for fixed-rate
+    bond pricing and yield-based risk.
 
-    Validation scope for Version 1:
-    - coupon schedule
-    - contractual cash flows
-    - discounted bond price
+    Independence (CLAUDE.md rule 1): this class calls
+    no primary pricing, curve, schedule or cash-flow
+    code. From the primary side it reads only
+    term-sheet *fields* of ``FixedRateBond`` (face,
+    coupon, frequency, dates, id). It never calls
+    ``FixedRateBond.cash_flows()`` /
+    ``coupon_dates()`` or anything in
+    ``analytics_engine``.
 
-    The discount factors themselves are supplied
-    from the same canonical ZeroRateCurve so that
-    we isolate pricing-engine differences from
-    curve-construction differences.
+    - Curve: QuantLib ``PiecewiseLogLinearDiscount``
+      bootstrapped from the raw par quotes by
+      ``QuantLibParCurveChallenger`` (itself a
+      challenger), not the primary zero curve.
+    - Schedule and coupons: ``ql.Schedule`` (backward,
+      unadjusted, end-of-month when maturity is a
+      month end) with ACT/ACT (ISMA) accrual.
+
+    Shared assumptions with the primary model, by
+    specification rather than by code:
+
+    - the same raw Treasury par quotes;
+    - the 6M par rate treated as a zero-equivalent
+      rate, and linear interpolation of par yields
+      onto a semiannual grid (see
+      ``QuantLibParCurveChallenger``);
+    - yield, duration, convexity and DV01 quoted
+      ACT/365 Fixed, compounded at coupon frequency,
+      zero settlement lag, DV01 = P(y) - P(y + 1bp),
+      matching the primary metric definitions.
+
+    Because the curves are built independently, the
+    price is a full-chain comparison (curve
+    construction + discounting), not a pricing-only
+    one.
     """
 
     @staticmethod
@@ -143,58 +176,6 @@ class QuantLibBondChallenger:
                 f"{frequency}."
             ) from exc
 
-    def _build_discount_curve(
-        self,
-        *,
-        bond: FixedRateBond,
-        curve: ZeroRateCurve,
-        valuation_date: date,
-    ) -> ql.DiscountCurve:
-        """
-        Build a QuantLib discount curve whose nodes
-        are the exact contractual payment dates.
-
-        This deliberately feeds QuantLib the same
-        discount factors used by our primary engine.
-        """
-
-        ql_dates = [
-            self._to_ql_date(
-                valuation_date
-            )
-        ]
-
-        discount_factors = [
-            1.0
-        ]
-
-        for flow in bond.cash_flows(
-            valuation_date
-        ):
-
-            time_years = (
-                flow.payment_date
-                - valuation_date
-            ).days / 365.0
-
-            ql_dates.append(
-                self._to_ql_date(
-                    flow.payment_date
-                )
-            )
-
-            discount_factors.append(
-                curve.discount_factor(
-                    time_years
-                )
-            )
-
-        return ql.DiscountCurve(
-            ql_dates,
-            discount_factors,
-            ql.Actual365Fixed(),
-        )
-
     def _build_bond(
         self,
         bond: FixedRateBond,
@@ -247,12 +228,17 @@ class QuantLibBondChallenger:
         self,
         *,
         bond: FixedRateBond,
-        curve: ZeroRateCurve,
+        par_curve: YieldCurve,
         valuation_date: date,
     ) -> QuantLibBondResult:
+        """
+        Value ``bond`` on a QuantLib curve built
+        independently from ``par_curve`` (raw par
+        quotes in percent).
+        """
 
         if (
-            curve.curve_date
+            par_curve.curve_date
             != valuation_date
         ):
             raise ValueError(
@@ -278,12 +264,13 @@ class QuantLibBondChallenger:
                 ql_valuation_date
             )
 
-            discount_curve = (
-                self._build_discount_curve(
-                    bond=bond,
-                    curve=curve,
-                    valuation_date=valuation_date,
-                )
+            # Evaluation date is already the curve
+            # date, as build_term_structure requires.
+            (
+                discount_curve,
+                _,
+            ) = QuantLibParCurveChallenger().build_term_structure(
+                par_curve
             )
 
             curve_handle = (
@@ -363,6 +350,13 @@ class QuantLibBondChallenger:
                 ChallengerCashFlow(
                     payment_date=payment_date,
                     total_amount=amount,
+                    discount_factor=(
+                        discount_curve.discount(
+                            self._to_ql_date(
+                                payment_date
+                            )
+                        )
+                    ),
                 )
                 for payment_date, amount
                 in sorted(

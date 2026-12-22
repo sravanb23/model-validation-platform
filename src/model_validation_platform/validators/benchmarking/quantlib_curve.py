@@ -399,6 +399,243 @@ class QuantLibParCurveChallenger:
     # Challenger bootstrap
     # -------------------------------------------------
 
+    def build_term_structure(
+        self,
+        curve: YieldCurve,
+    ) -> tuple[
+        ql.YieldTermStructure,
+        list[tuple],
+    ]:
+        """
+        Build the independent QuantLib discount curve
+        from raw par quotes and return it with the
+        helper records used to construct it.
+
+        The caller must set
+        ``ql.Settings.instance().evaluationDate`` to
+        ``curve.curve_date`` before calling, and keep
+        it there while the returned term structure is
+        used: the synthetic helper bonds settle on the
+        evaluation date, so changing it would trigger
+        a re-bootstrap against a different date.
+        """
+
+        reference_date = (
+            curve.curve_date
+        )
+
+        ql_reference_date = (
+            self._to_ql_date(
+                reference_date
+            )
+        )
+
+        if (
+            ql.Settings.instance().evaluationDate
+            != ql_reference_date
+        ):
+            raise ValueError(
+                "QuantLib evaluation date must equal "
+                "the curve date before building the "
+                "term structure."
+            )
+
+        maximum_maturity = max(
+            point.tenor_months
+            / 12.0
+            for point in curve.points
+        )
+
+        preserve_end_of_month = (
+            self._is_month_end(
+                reference_date
+            )
+        )
+
+        helpers = []
+
+        helper_records = []
+
+        # -----------------------------------------
+        # Common 6M anchor.
+        #
+        # This intentionally uses the same
+        # short-end economic assumption as the
+        # primary model:
+        #
+        # Treasury 6M rate is treated as a
+        # zero-equivalent rate.
+        #
+        # QuantLib independently bootstraps
+        # everything after this anchor.
+        # -----------------------------------------
+
+        six_month_rate = (
+            self._interpolate_par_rate(
+                curve=curve,
+                maturity_years=0.5,
+            )
+        )
+
+        six_month_df = (
+            self._discount_factor_from_zero(
+                zero_rate=(
+                    six_month_rate
+                ),
+                maturity_years=0.5,
+            )
+        )
+
+        six_month_date = (
+            self._shift_months(
+                reference_date,
+                6,
+                preserve_end_of_month,
+            )
+        )
+
+        six_month_bond = (
+            self._build_synthetic_bond(
+                start_date=reference_date,
+                maturity_date=(
+                    six_month_date
+                ),
+                coupon_rate=0.0,
+            )
+        )
+
+        six_month_target_price = (
+            100.0
+            * six_month_df
+        )
+
+        helpers.append(
+            ql.BondHelper(
+                ql.QuoteHandle(
+                    ql.SimpleQuote(
+                        six_month_target_price
+                    )
+                ),
+                six_month_bond,
+            )
+        )
+
+        helper_records.append(
+            (
+                0.5,
+                six_month_date,
+                six_month_rate,
+                "ZERO_COUPON_ANCHOR",
+                six_month_target_price,
+                six_month_bond,
+            )
+        )
+
+        # -----------------------------------------
+        # Synthetic par bonds:
+        # 1Y, 1.5Y, 2Y ... maximum maturity.
+        # -----------------------------------------
+
+        number_of_periods = int(
+            maximum_maturity
+            * self.compounding_frequency
+        )
+
+        for period_number in range(
+            2,
+            number_of_periods + 1,
+        ):
+
+            maturity_years = (
+                period_number
+                / self.compounding_frequency
+            )
+
+            par_rate = (
+                self._interpolate_par_rate(
+                    curve=curve,
+                    maturity_years=(
+                        maturity_years
+                    ),
+                )
+            )
+
+            maturity_months = int(
+                round(
+                    maturity_years
+                    * 12
+                )
+            )
+
+            maturity_date = (
+                self._shift_months(
+                    reference_date,
+                    maturity_months,
+                    preserve_end_of_month,
+                )
+            )
+
+            synthetic_bond = (
+                self._build_synthetic_bond(
+                    start_date=(
+                        reference_date
+                    ),
+                    maturity_date=(
+                        maturity_date
+                    ),
+                    coupon_rate=par_rate,
+                )
+            )
+
+            target_price = 100.0
+
+            helpers.append(
+                ql.BondHelper(
+                    ql.QuoteHandle(
+                        ql.SimpleQuote(
+                            target_price
+                        )
+                    ),
+                    synthetic_bond,
+                )
+            )
+
+            helper_records.append(
+                (
+                    maturity_years,
+                    maturity_date,
+                    par_rate,
+                    "PAR_BOND",
+                    target_price,
+                    synthetic_bond,
+                )
+            )
+
+        # -----------------------------------------
+        # Independent QuantLib term structure
+        # -----------------------------------------
+
+        term_structure = (
+            ql.PiecewiseLogLinearDiscount(
+                ql_reference_date,
+                helpers,
+                ql.Actual365Fixed(),
+            )
+        )
+
+        # Trigger bootstrap immediately.
+        final_maturity_date = (
+            helper_records[-1][1]
+        )
+
+        term_structure.discount(
+            self._to_ql_date(
+                final_maturity_date
+            )
+        )
+
+        return term_structure, helper_records
+
     def bootstrap(
         self,
         curve: YieldCurve,
@@ -425,198 +662,11 @@ class QuantLibParCurveChallenger:
 
         try:
 
-            maximum_maturity = max(
-                point.tenor_months
-                / 12.0
-                for point in curve.points
-            )
-
-            preserve_end_of_month = (
-                self._is_month_end(
-                    reference_date
-                )
-            )
-
-            helpers = []
-
-            helper_records = []
-
-            # -----------------------------------------
-            # Common 6M anchor.
-            #
-            # This intentionally uses the same
-            # short-end economic assumption as the
-            # primary model:
-            #
-            # Treasury 6M rate is treated as a
-            # zero-equivalent rate.
-            #
-            # QuantLib independently bootstraps
-            # everything after this anchor.
-            # -----------------------------------------
-
-            six_month_rate = (
-                self._interpolate_par_rate(
-                    curve=curve,
-                    maturity_years=0.5,
-                )
-            )
-
-            six_month_df = (
-                self._discount_factor_from_zero(
-                    zero_rate=(
-                        six_month_rate
-                    ),
-                    maturity_years=0.5,
-                )
-            )
-
-            six_month_date = (
-                self._shift_months(
-                    reference_date,
-                    6,
-                    preserve_end_of_month,
-                )
-            )
-
-            six_month_bond = (
-                self._build_synthetic_bond(
-                    start_date=reference_date,
-                    maturity_date=(
-                        six_month_date
-                    ),
-                    coupon_rate=0.0,
-                )
-            )
-
-            six_month_target_price = (
-                100.0
-                * six_month_df
-            )
-
-            helpers.append(
-                ql.BondHelper(
-                    ql.QuoteHandle(
-                        ql.SimpleQuote(
-                            six_month_target_price
-                        )
-                    ),
-                    six_month_bond,
-                )
-            )
-
-            helper_records.append(
-                (
-                    0.5,
-                    six_month_date,
-                    six_month_rate,
-                    "ZERO_COUPON_ANCHOR",
-                    six_month_target_price,
-                    six_month_bond,
-                )
-            )
-
-            # -----------------------------------------
-            # Synthetic par bonds:
-            # 1Y, 1.5Y, 2Y ... maximum maturity.
-            # -----------------------------------------
-
-            number_of_periods = int(
-                maximum_maturity
-                * self.compounding_frequency
-            )
-
-            for period_number in range(
-                2,
-                number_of_periods + 1,
-            ):
-
-                maturity_years = (
-                    period_number
-                    / self.compounding_frequency
-                )
-
-                par_rate = (
-                    self._interpolate_par_rate(
-                        curve=curve,
-                        maturity_years=(
-                            maturity_years
-                        ),
-                    )
-                )
-
-                maturity_months = int(
-                    round(
-                        maturity_years
-                        * 12
-                    )
-                )
-
-                maturity_date = (
-                    self._shift_months(
-                        reference_date,
-                        maturity_months,
-                        preserve_end_of_month,
-                    )
-                )
-
-                synthetic_bond = (
-                    self._build_synthetic_bond(
-                        start_date=(
-                            reference_date
-                        ),
-                        maturity_date=(
-                            maturity_date
-                        ),
-                        coupon_rate=par_rate,
-                    )
-                )
-
-                target_price = 100.0
-
-                helpers.append(
-                    ql.BondHelper(
-                        ql.QuoteHandle(
-                            ql.SimpleQuote(
-                                target_price
-                            )
-                        ),
-                        synthetic_bond,
-                    )
-                )
-
-                helper_records.append(
-                    (
-                        maturity_years,
-                        maturity_date,
-                        par_rate,
-                        "PAR_BOND",
-                        target_price,
-                        synthetic_bond,
-                    )
-                )
-
-            # -----------------------------------------
-            # Independent QuantLib term structure
-            # -----------------------------------------
-
-            term_structure = (
-                ql.PiecewiseLogLinearDiscount(
-                    ql_reference_date,
-                    helpers,
-                    ql.Actual365Fixed(),
-                )
-            )
-
-            # Trigger bootstrap immediately.
-            final_maturity_date = (
-                helper_records[-1][1]
-            )
-
-            term_structure.discount(
-                self._to_ql_date(
-                    final_maturity_date
-                )
+            (
+                term_structure,
+                helper_records,
+            ) = self.build_term_structure(
+                curve
             )
 
             handle = (

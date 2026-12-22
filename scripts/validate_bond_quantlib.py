@@ -130,7 +130,9 @@ challenger_engine = (
 challenger = (
     challenger_engine.value(
         bond=bond,
-        curve=zero_curve,
+        # Raw par quotes: the challenger builds its
+        # own curve (it never sees the primary curve).
+        par_curve=treasury_curve,
         valuation_date=valuation_date,
     )
 )
@@ -331,6 +333,13 @@ for (
         f"{'PASS' if comparison.passed else 'FAIL':>10}"
     )
 
+print()
+print(
+    "Note: a price gap of ~$100 per 1,000,000 face is an open "
+    "finding in the PRIMARY model (ROADMAP.md, finding P1): its "
+    "bootstrap uses a nominal k/2-year time grid while its pricer "
+    "uses ACT/365 time."
+)
 print(
     "OVERALL MODEL VALIDATION: "
     + (
