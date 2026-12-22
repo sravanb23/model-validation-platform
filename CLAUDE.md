@@ -109,5 +109,9 @@ compute; `validators/` judge. Validators may import primary code only to
 - Curves: nodes sit on **actual coupon dates**. Time is ACT/365 from the
   curve date, and zero rates are semiannually compounded on that axis.
   Primary curve, challenger and pricer all use this axis.
+- Curve interpolation: log discount factors, linear in ACT/365 time, from
+  DF(0) = 1 (`ZeroRateCurve` default; QuantLib `PiecewiseLogLinearDiscount`
+  in the challenger). `interpolation="linear_zero"` is legacy, for
+  reproducing history only.
 - Random numbers: `np.random.default_rng(seed)`; tests always fix the seed.
 - Pydantic models for all result objects.

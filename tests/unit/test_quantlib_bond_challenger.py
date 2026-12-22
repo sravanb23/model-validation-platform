@@ -10,15 +10,14 @@ model. These tests check:
 3. price agreement for bonds whose coupons fall on curve nodes. Finding P1
    (primary time-axis mismatch) was fixed in ROADMAP task 1.0 by placing
    curve nodes on actual coupon dates;
-4. the price gap that remains for bonds whose coupons fall BETWEEN nodes,
-   localized to its two causes (findings P2 and P3 in ROADMAP.md). Tolerances
-   are unchanged: the test asserts the validator FAILS there and that the gap
-   is fully explained;
+4. price agreement for bonds whose coupons fall BETWEEN nodes. Findings P2
+   (interpolation method) and P3 (challenger ignored the bill quotes) were
+   fixed by adopting log-linear discount interpolation as the convention and
+   giving the challenger the 1M-4M bill helpers;
 5. primary vs challenger yield and risk metrics at a COMMON price, which
    isolates the metric implementations from the curve difference.
 """
 
-import math
 from datetime import date
 
 import pytest
@@ -252,51 +251,30 @@ def test_real_curve_2026_08_31_regression(ust_par_curve_2026_08_31):
 
 
 # -------------------------------------------------------------------------
-# 4. Off-node bonds: remaining gap, localized (findings P2 and P3)
+# 4. Off-node bonds (findings P2 and P3, fixed)
 # -------------------------------------------------------------------------
 
 
-def _log_linear_discount(nodes, time_years):
-    """Log-linear discount-factor interpolation between (t, DF) nodes."""
-
-    for (t0, d0), (t1, d1) in zip(nodes, nodes[1:]):
-        if t0 <= time_years <= t1:
-            weight = (time_years - t0) / (t1 - t0)
-
-            return math.exp(
-                (1.0 - weight) * math.log(d0) + weight * math.log(d1)
-            )
-
-    raise ValueError("time outside node range")
-
-
 @pytest.mark.parametrize(
-    "issue_date, maturity_date, expected_gap, short_end_gap",
+    "issue_date, maturity_date, first_coupon",
     [
-        # Before task 1.0 these gaps were -55.70 and +31.33.
-        (date(2025, 3, 15), date(2030, 3, 15), -10.81, -1.20),
-        (date(2021, 11, 15), date(2031, 11, 15), -55.08, -6.24),
+        # Gaps before the P2/P3 fix: -10.81 and -55.08 (after task 1.0);
+        # -55.70 and +31.33 before task 1.0.
+        (date(2025, 3, 15), date(2030, 3, 15), date(2026, 9, 15)),
+        (date(2021, 11, 15), date(2031, 11, 15), date(2026, 11, 15)),
     ],
 )
-def test_off_node_gap_is_interpolation_and_short_end(
+def test_off_node_bonds_agree(
     ust_par_curve_2026_08_31,
     issue_date,
     maturity_date,
-    expected_gap,
-    short_end_gap,
+    first_coupon,
 ):
     """
-    Seasoned bonds valued on 2026-08-31 pay on the 15th, between curve
-    nodes. The node discount factors of the two models are identical (the
-    curve validator checks that to 1e-8), so the whole gap comes from:
-
-    P2, interpolation between nodes: the primary interpolates zero rates
-       linearly in ACT/365 time; QuantLib's PiecewiseLogLinearDiscount
-       interpolates log discount factors. Applying log-linear interpolation to
-       the PRIMARY's own nodes reproduces the challenger's factor for every
-       flow from 6M on.
-    P3, short end: before 6M the primary uses the 1M-4M bill quotes as
-       nodes, but the challenger's curve has no node before its 6M anchor.
+    Seasoned bonds valued on 2026-08-31 pay on the 15th, between curve nodes.
+    Both models now interpolate log discount factors linearly in ACT/365 time
+    (P2) and both fit the 1M-4M bill quotes (P3), so every flow, including
+    the first coupon before 6M, gets the same discount factor.
     """
 
     valuation_date = date(2026, 8, 31)
@@ -310,11 +288,15 @@ def test_off_node_gap_is_interpolation_and_short_end(
         coupon_frequency=2,
     )
 
-    bootstrap = ParCurveBootstrapper().bootstrap(ust_par_curve_2026_08_31)
+    zero_curve = (
+        ParCurveBootstrapper()
+        .bootstrap(ust_par_curve_2026_08_31)
+        .zero_curve
+    )
 
     primary = BondAnalyticsEngine().analyze(
         bond=bond,
-        curve=bootstrap.zero_curve,
+        curve=zero_curve,
         valuation_date=valuation_date,
     )
 
@@ -324,40 +306,24 @@ def test_off_node_gap_is_interpolation_and_short_end(
         valuation_date=valuation_date,
     )
 
-    nodes = [(0.0, 1.0)] + [
-        (point.time_years, point.discount_factor)
-        for point in bootstrap.points
-    ]
-
-    unexplained_short_end = 0.0
+    assert challenger.cash_flows[0].payment_date == first_coupon
 
     for primary_flow, challenger_flow in zip(
         bond.cash_flows(valuation_date), challenger.cash_flows
     ):
         t = (primary_flow.payment_date - valuation_date).days / 365.0
-        log_linear = _log_linear_discount(nodes, t)
 
-        if t >= 0.5:
-            # P2: interpolation method is the entire difference.
-            assert challenger_flow.discount_factor == pytest.approx(
-                log_linear, abs=1e-12
-            )
-        else:
-            # P3: the only flows log-linear cannot explain are before 6M.
-            unexplained_short_end += primary_flow.total_amount * (
-                challenger_flow.discount_factor - log_linear
-            )
-
-    gap = challenger.dirty_price - primary.dirty_price
-
-    assert gap == pytest.approx(expected_gap, abs=0.005)
-    assert unexplained_short_end == pytest.approx(short_end_gap, abs=0.005)
+        assert challenger_flow.discount_factor == pytest.approx(
+            zero_curve.discount_factor(t), abs=1e-12
+        )
 
     validation = BondBenchmarkValidator().validate(
         bond=bond, primary=primary, challenger=challenger
     )
-    assert validation.cash_flow_comparison.passed is True
-    assert validation.price_comparison.passed is False
+
+    # Unchanged $0.01 tolerance.
+    assert abs(challenger.dirty_price - primary.dirty_price) <= 0.01
+    assert validation.overall_passed is True
 
 
 # -------------------------------------------------------------------------

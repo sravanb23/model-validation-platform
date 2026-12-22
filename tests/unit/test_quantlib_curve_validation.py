@@ -92,9 +92,10 @@ def test_quantlib_curve_challenger_matches_primary():
         )
     )
 
-    assert challenger.point_count == 60
+    # 4 bill nodes (1M-4M) + 60 semiannual nodes (6M-30Y).
+    assert challenger.point_count == 64
 
-    assert validation.node_count == 60
+    assert validation.node_count == 64
 
     assert validation.failed_count == 0
 
@@ -120,7 +121,7 @@ def test_quantlib_curve_challenger_matches_primary_on_real_curve(
 ):
     """
     REAL data: Treasury par curve of 2026-08-31 (tests/conftest.py).
-    Backs the README's "60 / 60 nodes" figure at the same tolerances as the
+    Backs the README's "64 / 64 nodes" figure at the same tolerances as the
     synthetic flat-curve test above.
     """
 
@@ -137,8 +138,12 @@ def test_quantlib_curve_challenger_matches_primary_on_real_curve(
         repricing_tolerance=1e-6,
     )
 
-    assert validation.node_count == 60
-    assert validation.passed_count == 60
+    assert validation.node_count == 64
+    assert validation.passed_count == 64
+
+    helper_types = [p.helper_type for p in challenger.points]
+    assert helper_types[:4] == ["ZERO_COUPON_BILL"] * 4
+    assert helper_types[4] == "ZERO_COUPON_ANCHOR"
     assert validation.failed_count == 0
     assert validation.overall_passed is True
 
@@ -151,14 +156,17 @@ def test_node_date_mismatch_is_rejected(ust_par_curve_2026_08_31):
         ust_par_curve_2026_08_31
     )
 
-    shifted = challenger.points[3].model_copy(
+    index = next(
+        i for i, p in enumerate(challenger.points) if p.maturity_years == 2.0
+    )
+    shifted = challenger.points[index].model_copy(
         update={"maturity_date": date(2028, 8, 30)}
     )
     tampered = challenger.model_copy(
         update={
-            "points": challenger.points[:3]
+            "points": challenger.points[:index]
             + [shifted]
-            + challenger.points[4:]
+            + challenger.points[index + 1:]
         }
     )
 

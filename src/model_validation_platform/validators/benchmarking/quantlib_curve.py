@@ -68,6 +68,9 @@ class QuantLibParCurveChallenger:
     Independent QuantLib bootstrap challenger.
 
     Scope:
+    - 1M-4M bill quotes as zero-coupon helpers
+      (same zero-equivalent assumption as the
+      primary; finding P3)
     - common 6M anchor
     - independently interpolated par rates
     - synthetic semiannual par bonds
@@ -460,6 +463,71 @@ class QuantLibParCurveChallenger:
         helpers = []
 
         helper_records = []
+
+        # -----------------------------------------
+        # Bill quotes below 6M (ROADMAP finding P3).
+        #
+        # The same raw 1M-4M quotes the primary
+        # uses, read and converted here by the
+        # challenger's own code. Same stated
+        # economic assumption as the 6M anchor:
+        # a quote at nominal maturity m is a
+        # zero-equivalent rate, so
+        # DF = (1 + r/2)^(-2m), and QuantLib fits a
+        # zero-coupon bond maturing on the actual
+        # date m months out.
+        # -----------------------------------------
+
+        for (
+            bill_maturity,
+            bill_rate,
+        ) in self._curve_nodes(curve):
+
+            if bill_maturity >= 0.5:
+                continue
+
+            bill_date = self._shift_months(
+                reference_date,
+                int(round(bill_maturity * 12)),
+                preserve_end_of_month,
+            )
+
+            bill_df = (
+                self._discount_factor_from_zero(
+                    zero_rate=bill_rate,
+                    maturity_years=bill_maturity,
+                )
+            )
+
+            bill_bond = self._build_synthetic_bond(
+                start_date=reference_date,
+                maturity_date=bill_date,
+                coupon_rate=0.0,
+            )
+
+            bill_target_price = 100.0 * bill_df
+
+            helpers.append(
+                ql.BondHelper(
+                    ql.QuoteHandle(
+                        ql.SimpleQuote(
+                            bill_target_price
+                        )
+                    ),
+                    bill_bond,
+                )
+            )
+
+            helper_records.append(
+                (
+                    bill_maturity,
+                    bill_date,
+                    bill_rate,
+                    "ZERO_COUPON_BILL",
+                    bill_target_price,
+                    bill_bond,
+                )
+            )
 
         # -----------------------------------------
         # Common 6M anchor.

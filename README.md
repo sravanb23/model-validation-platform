@@ -20,8 +20,8 @@ Every figure below is backed by a passing test or a script.
 | U.S. Treasury par curve coverage | **13 tenors, 1M–30Y** | `market_data/providers/treasury.py`, `tests/unit/test_treasury_provider.py` |
 | Treasury vs FRED reconciliation | **11 tenors, 2 sources** ¹ | `market_data/validation/treasury_fred.py`, `tests/unit/test_treasury_fred_curve_validation.py` |
 | Bootstrapped zero curve | **60 semiannual nodes, 6M–30Y** (plus the 1M–4M bill points) | `tests/unit/test_curve_bootstrap.py` |
-| QuantLib curve challenger | **60 / 60 nodes pass** (real 2026-08-31 curve and a synthetic flat curve) | `tests/unit/test_quantlib_curve_validation.py` |
-| Independent bond challenger (QuantLib) | **coupons on curve nodes: price agrees within $0.01** (was $106.46 before fix P1); coupons between nodes: gaps of −$10.81 and −$55.08 on the two tested bonds, fully explained (open findings P2, P3) | `tests/unit/test_quantlib_bond_challenger.py` |
+| QuantLib curve challenger | **64 / 64 nodes pass** (4 bill + 60 semiannual; real 2026-08-31 curve and a synthetic flat curve) | `tests/unit/test_quantlib_curve_validation.py` |
+| Independent bond challenger (QuantLib) | **all 4 tested bonds agree within $0.01** (largest residual $1e-9), both on and between curve nodes; before fixes P1–P3 the gaps were up to $106.46 |  `tests/unit/test_quantlib_bond_challenger.py` |
 | Historical bond discrepancy | **$585.07 reproduced and root-caused** (30/360 vs ACT/ACT coupons) | `tests/unit/test_bond_discrepancy_regression.py` |
 | Challenger independence | **enforced by a static (AST) guard test** | `tests/unit/test_challenger_independence.py` |
 | VaR methodologies | **3** (historical, parametric, Monte Carlo), each with ES | `tests/unit/test_*_var.py` |
@@ -94,18 +94,23 @@ and discount-factor nodes from 6M to 30Y, after the 1M–4M bill points.
 Each node sits on its **actual coupon date** (curve date + 6k months, month
 end preserved) at ACT/365 time, the same axis the bond pricer uses. A cash
 flow on a coupon date is therefore discounted with exactly the factor solved
-for it. Zero rates are semiannually compounded on that ACT/365 axis. Between
-nodes the curve interpolates zero rates linearly.
+for it. Zero rates are semiannually compounded on that ACT/365 axis.
+
+**Interpolation convention:** log discount factors are interpolated linearly
+in ACT/365 time, starting from DF = 1 at the curve date (piecewise-constant
+forward rates). This is the same scheme as QuantLib's
+`PiecewiseLogLinearDiscount`. Requests beyond the last node are refused.
 
 ## 3. QuantLib curve challenger
 
-An independent QuantLib bootstrap (`PiecewiseLogLinearDiscount` on synthetic
-par-bond helpers) is compared node by node with the primary curve on
-node dates, discount factors, zero rates and par-bond repricing. All 60
-nodes pass on the
-real Treasury curve of 2026-08-31 and on a synthetic flat curve (discount
-factor tolerance 1e-8). The two share one stated assumption: the 6M par rate
-is treated as a zero-equivalent rate.
+An independent QuantLib bootstrap (`PiecewiseLogLinearDiscount` on
+zero-coupon helpers for the 1M–4M bills and the 6M anchor, then synthetic
+par-bond helpers) is compared node by node with the primary curve. It checks
+node dates, discount factors, zero rates and helper repricing. All 64 nodes
+(4 bill + 60 semiannual) pass on the real Treasury curve of 2026-08-31 and on
+a synthetic flat curve (discount factor tolerance 1e-8). The two share one
+stated assumption, built separately in each: quotes at or below 6M are
+treated as zero-equivalent rates.
 
 ## 4. Fixed-rate bonds
 
@@ -142,22 +147,30 @@ nodes now sit on the actual coupon dates. The example bond now prices at
 tolerance changed. On a synthetic flat curve the gap went from $102.32 to
 $0.00.
 
-**Findings P2 and P3 (open): bonds paying between nodes.** Two seasoned bonds
-valued on 2026-08-31 pay on the 15th, between curve nodes. They still differ by
-−$10.81 (5% 2025–2030) and −$55.08 (5% 2021–2031). Node discount factors are
-identical, so tests split each gap exactly into:
+**Findings P2 and P3 (fixed): bonds paying between nodes.** Two seasoned
+bonds valued on 2026-08-31 pay on the 15th, between curve nodes. After fix
+P1 they still differed by −$10.81 (5% 2025–2030) and −$55.08 (5% 2021–2031).
+Tests split each gap exactly into two causes, both now fixed:
 
-- **P2, interpolation method:** the primary interpolates zero rates linearly;
-  QuantLib interpolates log discount factors. Applying log-linear
-  interpolation to the primary's own nodes reproduces the challenger for
-  every flow from 6M on.
-- **P3, short end:** before 6M the primary uses the 1M–4M bill quotes as
-  nodes, while the challenger's curve starts at its 6M anchor. This accounts
-  for −$1.20 and −$6.24 of the two gaps.
+- **P2, interpolation method:** the primary interpolated zero rates
+  linearly; QuantLib interpolates log discount factors. Log-linear discount
+  interpolation is now the documented convention in the primary. The
+  challenger gets it from QuantLib itself, with no primary code.
+- **P3, short end:** before 6M the primary used the 1M–4M bill quotes, while
+  the challenger's curve started at its 6M anchor. The challenger now builds
+  its own zero-coupon helpers from the same raw bill quotes.
 
-Neither model is wrong. These are different methodology choices that
-need a decision (ROADMAP findings register). Cash flows match exactly, and
-yield, duration, convexity and DV01 agree at a common price.
+| Bond (5%, 1,000,000 face, real 2026-08-31 curve unless noted) | Before P1 fix | After P1 | After P2 + P3 |
+|---|---:|---:|---:|
+| 2026-08-31 → 2031-08-31 (README bond) | +$106.46 | $0.00 | $0.00 |
+| 2026-09-01 → 2031-09-01, synthetic flat 4.75% curve | +$102.32 | $0.00 | $0.00 |
+| 2025-03-15 → 2030-03-15 | −$55.70 | −$10.81 | $0.00 |
+| 2021-11-15 → 2031-11-15 | +$31.33 | −$55.08 | $0.00 |
+
+The remaining differences are at most $1e-9, at the level of floating point
+and QuantLib's 1e-12 bootstrap accuracy. No tolerance was changed. Cash flows
+match exactly, and yield, duration, convexity and DV01 agree. The README bond
+prices at $1,022,663.20 in both models.
 
 ## 6. Portfolio model
 

@@ -118,13 +118,15 @@ def _legacy_nominal_grid_curve(bootstrap) -> ZeroRateCurve:
     """
     The primary zero curve as it was before task 1.0: each node's discount
     factor placed at its nominal maturity (k/2 years), with the zero rate
-    expressed on that nominal time.
+    expressed on that nominal time and interpolated linearly.
     """
 
     return ZeroRateCurve(
         curve_id="LEGACY_NOMINAL_GRID",
         curve_date=bootstrap.curve_date,
         compounding_frequency=2,
+        # The interpolation of that time (before finding P2 was fixed).
+        interpolation="linear_zero",
         points=[
             ZeroRatePoint(
                 time_years=point.maturity_years,

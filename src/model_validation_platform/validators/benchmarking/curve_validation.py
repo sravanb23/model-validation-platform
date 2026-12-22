@@ -151,16 +151,14 @@ class CurveBootstrapValidator:
                 "use different curve dates."
             )
 
+        # Every primary node, bills included: the
+        # challenger fits the 1M-4M quotes too.
         primary_lookup = {
             round(
                 point.maturity_years,
                 10,
             ): point
             for point in primary.points
-            if (
-                point.maturity_years
-                >= 0.5
-            )
         }
 
         nodes = []

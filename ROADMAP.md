@@ -2,9 +2,11 @@
 
 Status of each target claim against the code, followed by the build plan in
 order. First audit: commit `c087c40` (2026-12-22, 48 tests, 90% coverage).
-Updated after Phase 0 (branch `phase-0-integrity`, CI green on Ubuntu and
-Windows) and task 1.0 (branch `task-1.0-coupon-date-nodes`), 2026-12-22:
-**120 tests pass.**
+Updated 2026-12-22 after:
+- Phase 0 (branch `phase-0-integrity`);
+- task 1.0 (branch `task-1.0-coupon-date-nodes`);
+- the P2/P3 fixes (branch `fix-p2-p3-loglinear-bills`).
+The first two are green in CI on Ubuntu and Windows. **142 tests pass.**
 
 Legend: ✅ built & tested · 🟡 partial · ❌ missing
 
@@ -27,8 +29,8 @@ Legend: ✅ built & tested · 🟡 partial · ❌ missing
 | Persistence + lineage | ✅ | `database/` |
 | Par→zero bootstrap (60 semiannual nodes) | ✅ | `analytics_engine/curves/bootstrap.py` |
 | Fixed-rate bond pricing + yield, duration, convexity, DV01 | ✅ | `analytics_engine/fixed_income/bond_pricing.py` |
-| QuantLib curve challenger | ✅ | `validators/benchmarking/quantlib_curve.py` (QuantLib BondHelpers, genuinely independent bootstrap) |
-| QuantLib bond challenger | ✅ | Independent since 0.4: own curve from raw par quotes, own schedule; guarded by `test_challenger_independence.py`. On-node bonds agree within $0.01 since P1 was fixed (1.0); off-node bonds differ by interpolation method and short end (P2, P3) |
+| QuantLib curve challenger | ✅ | `validators/benchmarking/quantlib_curve.py` (QuantLib BondHelpers, genuinely independent bootstrap; 64/64 nodes incl. 1M–4M bills) |
+| QuantLib bond challenger | ✅ | Independent since 0.4: own curve from raw par quotes, own schedule; guarded by `test_challenger_independence.py`. All 4 tested bonds, on and off curve nodes, agree within $0.01 since P1–P3 were fixed |
 | Equities | ❌ | — |
 | Options | ❌ | — |
 | Swaps | ❌ | — |
@@ -105,10 +107,11 @@ across ≥10K parameterized comparisons and 10+ stress scenarios. It reproduced
 and root-caused a $585.07 bond pricing discrepancy (30/360 vs ACT/ACT coupon
 day count) in a regression test. The suite runs in CI with XML-driven batch
 analytics for 7-factor risk attribution and portfolio optimization.
-*Allowed since task 1.0:* "…and root-caused a further $106.46 curve
-time-axis discrepancy, bringing the independent challenger to agreement
-within $0.01 for bonds paying on curve nodes." Off-node gaps (P2, P3) stay
-open, so the claim must not say "$0" for all bonds.
+*Allowed since the P2/P3 fixes:* "…and root-caused three further
+curve-convention discrepancies (time axis, interpolation, short-end inputs;
+up to $106.46), bringing the independent challenger to agreement within $0.01
+on all tested bonds." This covers 4 bonds on one real and one synthetic
+curve; a larger grid is Phase 3.
 
 ### D1. The $585 bond — reproduced (task 0.6 ✅)
 
@@ -164,8 +167,8 @@ Each challenger shares no pricing code with the primary (guarded by
 
 | # | Method | Challenges | What it checks | Status |
 |---|---|---|---|---|
-| 1 | QuantLib par-curve bootstrap (`PiecewiseLogLinearDiscount` on BondHelpers) | primary par→zero bootstrap | discount factors and zero rates at 60 nodes; par-bond repricing | ✅ |
-| 2 | QuantLib fixed-rate bond on its own curve and schedule | primary bond pricer | coupon schedule and amounts, full-chain dirty price, yield / duration / convexity / DV01 at a common price | ✅ (on-node agreement; P2, P3 open) |
+| 1 | QuantLib par-curve bootstrap (`PiecewiseLogLinearDiscount` on BondHelpers) | primary par→zero bootstrap | node dates, discount factors and zero rates at 64 nodes (bills included); helper repricing | ✅ |
+| 2 | QuantLib fixed-rate bond on its own curve and schedule | primary bond pricer | coupon schedule and amounts, full-chain dirty price, yield / duration / convexity / DV01 at a common price | ✅ (agreement on and off nodes) |
 | 3 | QuantLib `AnalyticEuropeanEngine` | primary Black-Scholes | closed-form price and Greeks implemented independently | Phase 3.2 |
 | 4 | QuantLib `FdBlackScholesVanillaEngine` (finite-difference PDE) | primary Black-Scholes | the price solves the BS PDE (different numerical method); grid-error-bounded tolerance | Phase 3.2 |
 | 5 | Own CRR binomial tree (written from scratch) | primary Black-Scholes and QuantLib binomial | lattice convergence to the closed form at O(1/N) | Phase 3.2 |
@@ -217,23 +220,36 @@ The primary's price for the README bond moved from $1,022,556.74 to
 $1,022,663.20. The last row got larger: before the fix, the time-axis error
 (+) partly cancelled the interpolation difference (−).
 
-**P2 (open, methodology choice): interpolation between nodes.** The primary
-interpolates zero rates linearly in ACT/365 time, while the challenger
+**P2 (FIXED, convention adopted): interpolation between nodes.** The primary
+interpolated zero rates linearly in ACT/365 time, while the challenger
 (QuantLib `PiecewiseLogLinearDiscount`) interpolates log discount factors.
-Node factors agree to 1e-8 or better. For every off-node flow from 6M on,
-log-linear interpolation of the *primary's* nodes reproduces the challenger
-factor to 1e-12 (`test_off_node_gap_is_interpolation_and_short_end`). This
-is most of the off-node gaps above (−$9.61 and −$48.84).
-*Decision needed:* align on one interpolation, or keep them different and
-give off-node comparisons a tolerance derived from the interpolation
-difference.
+For every off-node flow from 6M on, log-linear interpolation of the primary's
+own nodes reproduced the challenger factor to 1e-12: −$9.61 and −$48.84 of
+the two off-node gaps.
+*Fix:* log-linear discount interpolation is now the documented convention.
+`ZeroRateCurve` interpolates log DF linearly in time from DF(0) = 1, i.e.
+piecewise-constant forwards. The challenger gets the same scheme from
+QuantLib's own `PiecewiseLogLinearDiscount`, with no primary code. The old
+scheme survives as `interpolation="linear_zero"`, used only by the $585
+regression test to rebuild the historical curve.
 
-**P3 (open, challenger scope): short end before 6M.** The primary uses the
-1M–4M bill quotes as nodes. The challenger's curve has no node before its 6M
-anchor (log-linear from DF = 1 at t = 0), so it ignores those quotes. This
-accounts for −$1.20 and −$6.24 of the two off-node gaps, on the first
-coupons. *Decision needed:* add bill helpers to the challenger (preferred:
-both models would then use the same inputs), or document the exclusion.
+**P3 (FIXED): short end before 6M.** The primary used the 1M–4M bill quotes
+as nodes, but the challenger's curve started at its 6M anchor. That was −$1.20
+and −$6.24 of the off-node gaps, on the first coupons.
+*Fix:* the challenger reads the same raw bill quotes with its own code and
+fits zero-coupon `BondHelper`s at DF = (1 + r/2)^(−2m), the stated
+zero-equivalent assumption, built independently. The curve validator now
+compares all 64 nodes, bills included.
+
+| Bond (5%, 1,000,000 face) | Before P1 fix | After P1 (1.0) | After P2 + P3 |
+|---|---:|---:|---:|
+| README bond, 2026-08-31 → 2031-08-31, real curve | +$106.46 | $0.00 | $0.00 |
+| 2026-09-01 → 2031-09-01, synthetic flat 4.75% | +$102.32 | $0.00 | $0.00 |
+| Seasoned 2025-03-15 → 2030-03-15, real curve | −$55.70 | −$10.81 | $0.00 |
+| Seasoned 2021-11-15 → 2031-11-15, real curve | +$31.33 | −$55.08 | $0.00 |
+
+The residuals after the fixes are at most $1.05e-9, which is floating point
+and QuantLib's 1e-12 bootstrap accuracy. No tolerance was changed.
 
 ---
 
