@@ -187,6 +187,20 @@ class CurveBootstrapValidator:
                     f"{challenger_point.maturity_years}Y."
                 )
 
+            # Both models must place the node on the
+            # same calendar date, or their zero rates
+            # are not comparable.
+            if (
+                primary_point.maturity_date
+                != challenger_point.maturity_date
+            ):
+                raise ValueError(
+                    "Node date mismatch at "
+                    f"{challenger_point.maturity_years}Y: "
+                    f"primary {primary_point.maturity_date}, "
+                    f"challenger {challenger_point.maturity_date}."
+                )
+
             discount_factor_difference = abs(
                 primary_point.discount_factor
                 - challenger_point.discount_factor

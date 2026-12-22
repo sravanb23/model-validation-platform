@@ -21,7 +21,7 @@ Every figure below is backed by a passing test or a script.
 | Treasury vs FRED reconciliation | **11 tenors, 2 sources** ¹ | `market_data/validation/treasury_fred.py`, `tests/unit/test_treasury_fred_curve_validation.py` |
 | Bootstrapped zero curve | **60 semiannual nodes, 6M–30Y** (plus the 1M–4M bill points) | `tests/unit/test_curve_bootstrap.py` |
 | QuantLib curve challenger | **60 / 60 nodes pass** (real 2026-08-31 curve and a synthetic flat curve) | `tests/unit/test_quantlib_curve_validation.py` |
-| Independent bond challenger (QuantLib) | cash flows match; yield, duration, convexity and DV01 agree at a common price; **full-chain price gap $106.46 = open finding P1** | `tests/unit/test_quantlib_bond_challenger.py` |
+| Independent bond challenger (QuantLib) | **coupons on curve nodes: price agrees within $0.01** (was $106.46 before fix P1); coupons between nodes: gaps of −$10.81 and −$55.08 on the two tested bonds, fully explained (open findings P2, P3) | `tests/unit/test_quantlib_bond_challenger.py` |
 | Historical bond discrepancy | **$585.07 reproduced and root-caused** (30/360 vs ACT/ACT coupons) | `tests/unit/test_bond_discrepancy_regression.py` |
 | Challenger independence | **enforced by a static (AST) guard test** | `tests/unit/test_challenger_independence.py` |
 | VaR methodologies | **3** (historical, parametric, Monte Carlo), each with ES | `tests/unit/test_*_var.py` |
@@ -91,11 +91,18 @@ Treasury rates are **par yields**, not zero rates. The primary bootstrapper
 a semiannual grid, recursive discount-factor solve) produces 60 zero-rate
 and discount-factor nodes from 6M to 30Y, after the 1M–4M bill points.
 
+Each node sits on its **actual coupon date** (curve date + 6k months, month
+end preserved) at ACT/365 time, the same axis the bond pricer uses. A cash
+flow on a coupon date is therefore discounted with exactly the factor solved
+for it. Zero rates are semiannually compounded on that ACT/365 axis. Between
+nodes the curve interpolates zero rates linearly.
+
 ## 3. QuantLib curve challenger
 
 An independent QuantLib bootstrap (`PiecewiseLogLinearDiscount` on synthetic
 par-bond helpers) is compared node by node with the primary curve on
-discount factors, zero rates and par-bond repricing. All 60 nodes pass on the
+node dates, discount factors, zero rates and par-bond repricing. All 60
+nodes pass on the
 real Treasury curve of 2026-08-31 and on a synthetic flat curve (discount
 factor tolerance 1e-8). The two share one stated assumption: the 6M par rate
 is treated as a zero-equivalent rate.
@@ -116,23 +123,41 @@ cash-flow code, and a guard test fails the build if it does.
 **Historical finding: $585.07, reproduced.** An earlier challenger priced the
 example bond (1,000,000 face, 5% semiannual, 5 years, issued 2026-08-31, real
 Treasury curve of that date) at $1,023,141.81 against the primary's
-$1,022,556.74. Cash-flow diagnostics showed coupons off by up to $416.67. The
+$1,022,556.74 (the primary as it was before fix P1 below). Cash-flow diagnostics showed coupons off by up to $416.67. The
 cause was a 30/360 (Bond Basis) coupon day count in the challenger instead of
 the contractual ACT/ACT (ISMA) coupon. Aligning the convention closed the gap
-to $0.00, without widening any tolerance. A regression test reproduces both
-numbers to the cent.
+to $0.00, without widening any tolerance. A regression test rebuilds that
+historical setup and reproduces both numbers to the cent.
 
 That earlier challenger reused the primary's discount factors, which is why
 it could reach exactly $0.00.
 
-**Current finding P1 (open): $106.46.** With a fully independent curve, the
-challenger prices the same bond $106.46 higher. Tests localize the whole gap
-to the primary model's time axis: its bootstrapper solves node *k* at
-t = k/2 years, but its pricer reads the curve at t = days/365, so a discount
-factor solved for a coupon date is read at a slightly different time. Cash
-flows match exactly, and yield, duration, convexity and DV01 agree at a common
-price, so the pricing formulas themselves are consistent. The fix is planned
-(ROADMAP task 1.0).
+**Finding P1 (fixed): $106.46 → $0.00.** With a fully independent curve, the
+challenger first priced the same bond $106.46 higher. Tests traced the whole
+gap to the primary's time axis: its bootstrapper put node *k* at
+t = k/2 years, but its pricer read the curve at t = days/365, so a discount
+factor solved for a coupon date was read at a slightly different time. Curve
+nodes now sit on the actual coupon dates. The example bond now prices at
+**$1,022,663.20 in both models** (primary up from $1,022,556.74), with no
+tolerance changed. On a synthetic flat curve the gap went from $102.32 to
+$0.00.
+
+**Findings P2 and P3 (open): bonds paying between nodes.** Two seasoned bonds
+valued on 2026-08-31 pay on the 15th, between curve nodes. They still differ by
+−$10.81 (5% 2025–2030) and −$55.08 (5% 2021–2031). Node discount factors are
+identical, so tests split each gap exactly into:
+
+- **P2, interpolation method:** the primary interpolates zero rates linearly;
+  QuantLib interpolates log discount factors. Applying log-linear
+  interpolation to the primary's own nodes reproduces the challenger for
+  every flow from 6M on.
+- **P3, short end:** before 6M the primary uses the 1M–4M bill quotes as
+  nodes, while the challenger's curve starts at its 6M anchor. This accounts
+  for −$1.20 and −$6.24 of the two gaps.
+
+Neither model is wrong. These are different methodology choices that
+need a decision (ROADMAP findings register). Cash flows match exactly, and
+yield, duration, convexity and DV01 agree at a common price.
 
 ## 6. Portfolio model
 

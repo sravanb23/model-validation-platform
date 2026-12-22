@@ -106,5 +106,8 @@ compute; `validators/` judge. Validators may import primary code only to
 - Rates from market-data providers are in **percent**; analytics use
   **decimals**. Convert at the boundary and say so in the docstring.
 - VaR and ES are **positive loss amounts**; P&L is signed (loss < 0).
+- Curves: nodes sit on **actual coupon dates**. Time is ACT/365 from the
+  curve date, and zero rates are semiannually compounded on that axis.
+  Primary curve, challenger and pricer all use this axis.
 - Random numbers: `np.random.default_rng(seed)`; tests always fix the seed.
 - Pydantic models for all result objects.

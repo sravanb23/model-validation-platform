@@ -7,14 +7,18 @@ model. These tests check:
 
 1. the challenger against closed-form known answers;
 2. primary vs challenger cash flows (must match exactly);
-3. the remaining price difference, localized to its root cause (an open
-   finding in the PRIMARY model, see ROADMAP.md finding P1). Tolerances are
-   unchanged; the test asserts the validator FAILS on price and that the gap
-   is entirely explained;
-4. primary vs challenger yield and risk metrics at a COMMON price, which
+3. price agreement for bonds whose coupons fall on curve nodes. Finding P1
+   (primary time-axis mismatch) was fixed in ROADMAP task 1.0 by placing
+   curve nodes on actual coupon dates;
+4. the price gap that remains for bonds whose coupons fall BETWEEN nodes,
+   localized to its two causes (findings P2 and P3 in ROADMAP.md). Tolerances
+   are unchanged: the test asserts the validator FAILS there and that the gap
+   is fully explained;
+5. primary vs challenger yield and risk metrics at a COMMON price, which
    isolates the metric implementations from the curve difference.
 """
 
+import math
 from datetime import date
 
 import pytest
@@ -191,15 +195,13 @@ def test_independent_cash_flows_match_primary(
     assert cash_flows.passed is True
 
 
-def test_price_gap_is_primary_time_axis_mismatch(
+def test_on_node_bond_agrees_on_flat_curve(
     synthetic_flat_par_curve,
 ):
     """
-    Finding P1 (primary model). The primary bootstrapper solves node k on a
-    nominal grid t = k/2 years, but the primary pricer reads the curve at
-    t = days/365. On a flat par curve the correct coupon-date discount
-    factor is v**k; the primary uses v**(2*days/365). The two agree only
-    where days/365 == k/2 exactly (here 2027-09-01, 365 days).
+    Fixed finding P1. Every coupon of this bond falls on a curve node, so
+    both models discount each flow with the factor solved for its date:
+    v**k on a flat par curve, v = 1 / (1 + par/2).
     """
 
     bond, zero_curve, primary, challenger, validation = _run_both(
@@ -208,51 +210,29 @@ def test_price_gap_is_primary_time_axis_mismatch(
 
     v = 1.0 / (1.0 + FLAT_PAR / 2.0)
 
-    explained_gap = 0.0
-
     for k, (primary_flow, challenger_flow) in enumerate(
         zip(bond.cash_flows(FLAT_DATE), challenger.cash_flows),
         start=1,
     ):
         days = (primary_flow.payment_date - FLAT_DATE).days
 
-        primary_df = zero_curve.discount_factor(days / 365.0)
-
-        # Root cause, flow by flow.
-        assert primary_df == pytest.approx(
-            v ** (2.0 * days / 365.0), abs=1e-12
+        assert zero_curve.discount_factor(days / 365.0) == pytest.approx(
+            v**k, abs=1e-12
         )
         assert challenger_flow.discount_factor == pytest.approx(
             v**k, abs=1e-12
         )
 
-        explained_gap += primary_flow.total_amount * (
-            challenger_flow.discount_factor - primary_df
-        )
-
-    # Day 365 is the only on-grid date: discount factors agree there.
-    one_year = challenger.cash_flows[1]
-    assert one_year.payment_date == date(2027, 9, 1)
-    assert one_year.discount_factor == pytest.approx(
-        zero_curve.discount_factor(1.0), abs=1e-12
-    )
-
-    actual_gap = challenger.dirty_price - primary.dirty_price
-
-    # The whole gap is the discount-factor difference: nothing left over
-    # from cash flows or the pricing engines.
-    assert actual_gap == pytest.approx(explained_gap, abs=1e-6)
-    assert actual_gap == pytest.approx(102.32, abs=0.005)
-
-    # Unchanged $0.01 tolerance: the validator must report the finding.
-    assert validation.price_comparison.passed is False
-    assert validation.overall_passed is False
+    # Before task 1.0 the gap was $102.32. Unchanged $0.01 tolerances.
+    assert abs(challenger.dirty_price - primary.dirty_price) <= 0.01
+    assert validation.overall_passed is True
 
 
 def test_real_curve_2026_08_31_regression(ust_par_curve_2026_08_31):
     """
     Pinned full-chain result on the real Treasury curve for 2026-08-31,
-    the README's example bond (1,000,000 face, 5% semiannual, 5 years).
+    for the README example bond (1,000,000 face, 5% semiannual, 5 years).
+    Before task 1.0: primary 1,022,556.74, gap $106.46.
     """
 
     valuation_date = date(2026, 8, 31)
@@ -261,20 +241,127 @@ def test_real_curve_2026_08_31_regression(ust_par_curve_2026_08_31):
         ust_par_curve_2026_08_31, valuation_date, date(2031, 8, 31)
     )
 
-    assert primary.dirty_price == pytest.approx(1_022_556.74, abs=0.005)
+    assert primary.dirty_price == pytest.approx(1_022_663.20, abs=0.005)
     assert challenger.dirty_price == pytest.approx(
         1_022_663.20, abs=0.005
     )
-    assert (
-        challenger.dirty_price - primary.dirty_price
-    ) == pytest.approx(106.46, abs=0.005)
+    assert abs(challenger.dirty_price - primary.dirty_price) <= 0.01
 
+    assert validation.cash_flow_comparison.passed is True
+    assert validation.overall_passed is True
+
+
+# -------------------------------------------------------------------------
+# 4. Off-node bonds: remaining gap, localized (findings P2 and P3)
+# -------------------------------------------------------------------------
+
+
+def _log_linear_discount(nodes, time_years):
+    """Log-linear discount-factor interpolation between (t, DF) nodes."""
+
+    for (t0, d0), (t1, d1) in zip(nodes, nodes[1:]):
+        if t0 <= time_years <= t1:
+            weight = (time_years - t0) / (t1 - t0)
+
+            return math.exp(
+                (1.0 - weight) * math.log(d0) + weight * math.log(d1)
+            )
+
+    raise ValueError("time outside node range")
+
+
+@pytest.mark.parametrize(
+    "issue_date, maturity_date, expected_gap, short_end_gap",
+    [
+        # Before task 1.0 these gaps were -55.70 and +31.33.
+        (date(2025, 3, 15), date(2030, 3, 15), -10.81, -1.20),
+        (date(2021, 11, 15), date(2031, 11, 15), -55.08, -6.24),
+    ],
+)
+def test_off_node_gap_is_interpolation_and_short_end(
+    ust_par_curve_2026_08_31,
+    issue_date,
+    maturity_date,
+    expected_gap,
+    short_end_gap,
+):
+    """
+    Seasoned bonds valued on 2026-08-31 pay on the 15th, between curve
+    nodes. The node discount factors of the two models are identical (the
+    curve validator checks that to 1e-8), so the whole gap comes from:
+
+    P2, interpolation between nodes: the primary interpolates zero rates
+       linearly in ACT/365 time; QuantLib's PiecewiseLogLinearDiscount
+       interpolates log discount factors. Applying log-linear interpolation to
+       the PRIMARY's own nodes reproduces the challenger's factor for every
+       flow from 6M on.
+    P3, short end: before 6M the primary uses the 1M-4M bill quotes as
+       nodes, but the challenger's curve has no node before its 6M anchor.
+    """
+
+    valuation_date = date(2026, 8, 31)
+
+    bond = FixedRateBond(
+        instrument_id="VALIDATION_BOND",
+        face_value=1_000_000.0,
+        coupon_rate=0.05,
+        issue_date=issue_date,
+        maturity_date=maturity_date,
+        coupon_frequency=2,
+    )
+
+    bootstrap = ParCurveBootstrapper().bootstrap(ust_par_curve_2026_08_31)
+
+    primary = BondAnalyticsEngine().analyze(
+        bond=bond,
+        curve=bootstrap.zero_curve,
+        valuation_date=valuation_date,
+    )
+
+    challenger = QuantLibBondChallenger().value(
+        bond=bond,
+        par_curve=ust_par_curve_2026_08_31,
+        valuation_date=valuation_date,
+    )
+
+    nodes = [(0.0, 1.0)] + [
+        (point.time_years, point.discount_factor)
+        for point in bootstrap.points
+    ]
+
+    unexplained_short_end = 0.0
+
+    for primary_flow, challenger_flow in zip(
+        bond.cash_flows(valuation_date), challenger.cash_flows
+    ):
+        t = (primary_flow.payment_date - valuation_date).days / 365.0
+        log_linear = _log_linear_discount(nodes, t)
+
+        if t >= 0.5:
+            # P2: interpolation method is the entire difference.
+            assert challenger_flow.discount_factor == pytest.approx(
+                log_linear, abs=1e-12
+            )
+        else:
+            # P3: the only flows log-linear cannot explain are before 6M.
+            unexplained_short_end += primary_flow.total_amount * (
+                challenger_flow.discount_factor - log_linear
+            )
+
+    gap = challenger.dirty_price - primary.dirty_price
+
+    assert gap == pytest.approx(expected_gap, abs=0.005)
+    assert unexplained_short_end == pytest.approx(short_end_gap, abs=0.005)
+
+    validation = BondBenchmarkValidator().validate(
+        bond=bond, primary=primary, challenger=challenger
+    )
     assert validation.cash_flow_comparison.passed is True
     assert validation.price_comparison.passed is False
 
 
 # -------------------------------------------------------------------------
-# 4. Yield and risk metric implementations at a common price
+# 5. Yield and risk metric implementations at a common price
 # -------------------------------------------------------------------------
 
 

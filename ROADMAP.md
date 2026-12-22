@@ -2,8 +2,9 @@
 
 Status of each target claim against the code, followed by the build plan in
 order. First audit: commit `c087c40` (2026-12-22, 48 tests, 90% coverage).
-Updated after Phase 0 on branch `phase-0-integrity` (2026-12-22):
-**114 tests pass.**
+Updated after Phase 0 (branch `phase-0-integrity`, CI green on Ubuntu and
+Windows) and task 1.0 (branch `task-1.0-coupon-date-nodes`), 2026-12-22:
+**120 tests pass.**
 
 Legend: ✅ built & tested · 🟡 partial · ❌ missing
 
@@ -27,7 +28,7 @@ Legend: ✅ built & tested · 🟡 partial · ❌ missing
 | Par→zero bootstrap (60 semiannual nodes) | ✅ | `analytics_engine/curves/bootstrap.py` |
 | Fixed-rate bond pricing + yield, duration, convexity, DV01 | ✅ | `analytics_engine/fixed_income/bond_pricing.py` |
 | QuantLib curve challenger | ✅ | `validators/benchmarking/quantlib_curve.py` (QuantLib BondHelpers, genuinely independent bootstrap) |
-| QuantLib bond challenger | ✅ | Independent since 0.4: own curve from raw par quotes, own schedule; guarded by `test_challenger_independence.py`. Full-chain price gap of $106.46 is primary finding P1 (section 2) |
+| QuantLib bond challenger | ✅ | Independent since 0.4: own curve from raw par quotes, own schedule; guarded by `test_challenger_independence.py`. On-node bonds agree within $0.01 since P1 was fixed (1.0); off-node bonds differ by interpolation method and short end (P2, P3) |
 | Equities | ❌ | — |
 | Options | ❌ | — |
 | Swaps | ❌ | — |
@@ -64,8 +65,8 @@ Legend: ✅ built & tested · 🟡 partial · ❌ missing
 | Independent pricing methods | 🟡 | 2 of the 8 named in D4 (curve, bond) |
 | 10K–50K comparisons | ❌ | Current comparisons per run: ~60 curve nodes + ~8 bond metrics + cash flows |
 | 10+ stress scenarios | ❌ | `risk/stress/` empty |
-| $585 discrepancy | ✅ / 🟡 | $585.07 reproduced and root-caused in `test_bond_discrepancy_regression.py` (0.6). "→ $0" with an independent challenger waits on P1 (1.0) |
-| CI/CD | 🟡 | `.github/workflows/ci.yml` (0.1); not yet run on GitHub (branch not pushed) |
+| $585 discrepancy | ✅ | $585.07 reproduced and root-caused (0.6). The independent challenger now agrees to $0.00 on that bond after P1 was fixed (1.0) |
+| CI/CD | ✅ | `.github/workflows/ci.yml` (0.1); green on Ubuntu and Windows for `phase-0-integrity` (114 tests each) |
 | XML-driven batch analytics | ❌ | `xml/` empty (Treasury *input* is XML, but there is no XML request layer) |
 | Factor attribution (7 factors) | ❌ | — |
 | Portfolio optimization | ❌ | — |
@@ -104,7 +105,10 @@ across ≥10K parameterized comparisons and 10+ stress scenarios. It reproduced
 and root-caused a $585.07 bond pricing discrepancy (30/360 vs ACT/ACT coupon
 day count) in a regression test. The suite runs in CI with XML-driven batch
 analytics for 7-factor risk attribution and portfolio optimization.
-*"$585 → $0" may only be claimed once finding P1 below is resolved.*
+*Allowed since task 1.0:* "…and root-caused a further $106.46 curve
+time-axis discrepancy, bringing the independent challenger to agreement
+within $0.01 for bonds paying on curve nodes." Off-node gaps (P2, P3) stay
+open, so the claim must not say "$0" for all bonds.
 
 ### D1. The $585 bond — reproduced (task 0.6 ✅)
 
@@ -118,9 +122,11 @@ periods. Every QuantLib 30/360 variant was tried, with no input tuning; Bond
 Basis/ISMA and NASD reproduce it. ACT/ACT (ISMA) closes it to $0.00.
 Pinned in `tests/unit/test_bond_discrepancy_regression.py`.
 
-**But** that historical $0 relied on the challenger reusing the primary's
-discount factors. With the now-independent challenger the gap is $106.46.
-See finding P1.
+That historical $0 relied on the challenger reusing the primary's discount
+factors. The now-independent challenger first showed a $106.46 gap (finding
+P1). Since the P1 fix both models price the bond at $1,022,663.20. The
+regression test rebuilds the pre-fix nominal-grid curve to keep reproducing
+the historical numbers.
 
 ### D2. Equity price source — OPEN
 
@@ -159,7 +165,7 @@ Each challenger shares no pricing code with the primary (guarded by
 | # | Method | Challenges | What it checks | Status |
 |---|---|---|---|---|
 | 1 | QuantLib par-curve bootstrap (`PiecewiseLogLinearDiscount` on BondHelpers) | primary par→zero bootstrap | discount factors and zero rates at 60 nodes; par-bond repricing | ✅ |
-| 2 | QuantLib fixed-rate bond on its own curve and schedule | primary bond pricer | coupon schedule and amounts, full-chain dirty price, yield / duration / convexity / DV01 at a common price | ✅ (price gap P1 open) |
+| 2 | QuantLib fixed-rate bond on its own curve and schedule | primary bond pricer | coupon schedule and amounts, full-chain dirty price, yield / duration / convexity / DV01 at a common price | ✅ (on-node agreement; P2, P3 open) |
 | 3 | QuantLib `AnalyticEuropeanEngine` | primary Black-Scholes | closed-form price and Greeks implemented independently | Phase 3.2 |
 | 4 | QuantLib `FdBlackScholesVanillaEngine` (finite-difference PDE) | primary Black-Scholes | the price solves the BS PDE (different numerical method); grid-error-bounded tolerance | Phase 3.2 |
 | 5 | Own CRR binomial tree (written from scratch) | primary Black-Scholes and QuantLib binomial | lattice convergence to the closed form at O(1/N) | Phase 3.2 |
@@ -185,22 +191,49 @@ are not counted as methods.
 
 ### Findings register
 
-**P1 (open, primary model): time-axis mismatch between the bootstrap and the
-pricer.** `ParCurveBootstrapper` solves node *k* on a nominal grid
-t = k/2 years, but `BondAnalyticsEngine` reads the curve at
-t = days/365. A discount factor solved for a coupon date is therefore read
-at a slightly different time, except where days/365 = k/2 exactly.
+**P1 (FIXED in task 1.0, primary model): time-axis mismatch between the
+bootstrap and the pricer.** `ParCurveBootstrapper` put node *k* on a nominal
+grid (t = k/2 years), but `BondAnalyticsEngine` read the curve at
+t = days/365. On a flat 4.75% par curve the correct coupon-date factor is
+1.02375^−k, but the primary used 1.02375^(−2·days/365). Gap on the README
+bond: $102.32 (synthetic flat curve), $106.46 (real 2026-08-31 curve).
 
-Localized flow by flow in `test_price_gap_is_primary_time_axis_mismatch`:
-- On a flat 4.75% par curve the correct coupon-date discount factor is
-  1.02375^−k. The primary uses 1.02375^(−2·days/365).
-- Gap on the README bond: **$102.32** (synthetic flat curve), **$106.46**
-  (real 2026-08-31 curve). About $104 of it is the principal: the 5Y maturity
-  falls 1,826 days out, i.e. 5.0027y, not 5.0.
+*Fix:* option (a). Nodes now sit on the actual coupon dates
+(curve date + 6k months, month end preserved) at ACT/365 time. Discount
+factors are unchanged, still solved per coupon period. Quotes at or below 6M
+keep their nominal discount factor, placed at the actual date. Zero rates are
+now semiannual on the ACT/365 axis. The QuantLib curve challenger reports its
+zero rates on the same basis, measured with QuantLib's own `Actual365Fixed`,
+and the curve validator now checks that node dates match.
 
-Cash flows match exactly. Yield, duration, convexity and DV01 agree at a
-common price within the original tolerances, so the gap is purely the curve
-time axis. Not fixed in Phase 0; it is task 1.0.
+| Bond (5%, 1,000,000 face, valued on curve date) | Gap before | Gap after |
+|---|---:|---:|
+| README bond, 2026-08-31 → 2031-08-31, real curve | +$106.46 | $0.00 |
+| Same terms, 2026-09-01, synthetic flat 4.75% curve | +$102.32 | $0.00 |
+| Seasoned 2025-03-15 → 2030-03-15, real curve | −$55.70 | −$10.81 |
+| Seasoned 2021-11-15 → 2031-11-15, real curve | +$31.33 | −$55.08 |
+
+The primary's price for the README bond moved from $1,022,556.74 to
+$1,022,663.20. The last row got larger: before the fix, the time-axis error
+(+) partly cancelled the interpolation difference (−).
+
+**P2 (open, methodology choice): interpolation between nodes.** The primary
+interpolates zero rates linearly in ACT/365 time, while the challenger
+(QuantLib `PiecewiseLogLinearDiscount`) interpolates log discount factors.
+Node factors agree to 1e-8 or better. For every off-node flow from 6M on,
+log-linear interpolation of the *primary's* nodes reproduces the challenger
+factor to 1e-12 (`test_off_node_gap_is_interpolation_and_short_end`). This
+is most of the off-node gaps above (−$9.61 and −$48.84).
+*Decision needed:* align on one interpolation, or keep them different and
+give off-node comparisons a tolerance derived from the interpolation
+difference.
+
+**P3 (open, challenger scope): short end before 6M.** The primary uses the
+1M–4M bill quotes as nodes. The challenger's curve has no node before its 6M
+anchor (log-linear from DF = 1 at t = 0), so it ignores those quotes. This
+accounts for −$1.20 and −$6.24 of the two off-node gaps, on the first
+coupons. *Decision needed:* add bill helpers to the challenger (preferred:
+both models would then use the same inputs), or document the exclusion.
 
 ---
 
@@ -275,7 +308,9 @@ cite the test or script that produces it. Apply the corrected claim wording in s
 
 ### Phase 1 — Finish VaR / ES / backtesting (claim 2)
 
-**1.0 Resolve finding P1 (primary time axis).** Choose one consistent spec
+**1.0 Resolve finding P1 (primary time axis).** ✅ Done on branch
+`task-1.0-coupon-date-nodes` with option (a); see the findings register.
+Original task: choose one consistent spec
 and fix the PRIMARY. Either (a) bootstrap nodes at the actual coupon dates in
 ACT/365 time, or (b) discount on a period-count (ACT/ACT ISMA) time axis.
 *Done when:* primary and the independent challenger agree to $0.01 on the

@@ -15,7 +15,10 @@ It is a replica of a past configuration used only to pin the finding, not a
 challenger.
 
 Inputs are the README bond and the real 2026-08-31 Treasury curve
-(tests/conftest.py). Nothing was tuned: every QuantLib 30/360 variant was
+(tests/conftest.py). The primary curve of that time placed its nodes on a
+nominal k/2-year grid. ROADMAP task 1.0 has since moved them onto actual
+coupon dates, so `_legacy_nominal_grid_curve` rebuilds the old curve from
+the same node discount factors. Nothing was tuned: every QuantLib 30/360 variant was
 tried, and Bond Basis (alias ISMA) reproduces both published numbers to the
 cent. NASD gives the same result for this bond.
 """
@@ -27,6 +30,10 @@ import QuantLib as ql
 
 from model_validation_platform.analytics_engine.curves.bootstrap import (
     ParCurveBootstrapper,
+)
+from model_validation_platform.analytics_engine.curves.zero_curve import (
+    ZeroRateCurve,
+    ZeroRatePoint,
 )
 from model_validation_platform.analytics_engine.fixed_income.bond_pricing import (
     BondAnalyticsEngine,
@@ -107,6 +114,32 @@ def _historical_setup_price(
         settings.evaluationDate = previous
 
 
+def _legacy_nominal_grid_curve(bootstrap) -> ZeroRateCurve:
+    """
+    The primary zero curve as it was before task 1.0: each node's discount
+    factor placed at its nominal maturity (k/2 years), with the zero rate
+    expressed on that nominal time.
+    """
+
+    return ZeroRateCurve(
+        curve_id="LEGACY_NOMINAL_GRID",
+        curve_date=bootstrap.curve_date,
+        compounding_frequency=2,
+        points=[
+            ZeroRatePoint(
+                time_years=point.maturity_years,
+                rate=2.0
+                * (
+                    point.discount_factor
+                    ** (-1.0 / (2.0 * point.maturity_years))
+                    - 1.0
+                ),
+            )
+            for point in bootstrap.points
+        ],
+    )
+
+
 @pytest.fixture
 def readme_case(ust_par_curve_2026_08_31):
     bond = FixedRateBond(
@@ -118,10 +151,8 @@ def readme_case(ust_par_curve_2026_08_31):
         coupon_frequency=2,
     )
 
-    zero_curve = (
-        ParCurveBootstrapper()
-        .bootstrap(ust_par_curve_2026_08_31)
-        .zero_curve
+    zero_curve = _legacy_nominal_grid_curve(
+        ParCurveBootstrapper().bootstrap(ust_par_curve_2026_08_31)
     )
 
     primary_price = BondAnalyticsEngine().price_from_curve(
@@ -137,6 +168,31 @@ def test_primary_reproduces_readme_price(readme_case):
     _, _, primary_price = readme_case
 
     assert primary_price == pytest.approx(1_022_556.74, abs=0.005)
+
+
+def test_current_primary_price_differs_from_historical(
+    ust_par_curve_2026_08_31,
+):
+    """After task 1.0 the same bond prices at 1,022,663.20 (+106.46)."""
+
+    bond = FixedRateBond(
+        instrument_id="MODEL_VALIDATION_5Y_BOND",
+        face_value=1_000_000.0,
+        coupon_rate=0.05,
+        issue_date=VALUATION_DATE,
+        maturity_date=date(2031, 8, 31),
+        coupon_frequency=2,
+    )
+
+    current = BondAnalyticsEngine().price_from_curve(
+        bond=bond,
+        curve=ParCurveBootstrapper()
+        .bootstrap(ust_par_curve_2026_08_31)
+        .zero_curve,
+        valuation_date=VALUATION_DATE,
+    )
+
+    assert current == pytest.approx(1_022_663.20, abs=0.005)
 
 
 def test_30_360_bond_basis_reproduces_585_gap(readme_case):

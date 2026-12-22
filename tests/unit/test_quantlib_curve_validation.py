@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from model_validation_platform.analytics_engine.curves.bootstrap import (
     ParCurveBootstrapper,
 )
@@ -139,3 +141,28 @@ def test_quantlib_curve_challenger_matches_primary_on_real_curve(
     assert validation.passed_count == 60
     assert validation.failed_count == 0
     assert validation.overall_passed is True
+
+
+def test_node_date_mismatch_is_rejected(ust_par_curve_2026_08_31):
+    """Zero rates are only comparable when both nodes sit on the same date."""
+
+    primary = ParCurveBootstrapper().bootstrap(ust_par_curve_2026_08_31)
+    challenger = QuantLibParCurveChallenger().bootstrap(
+        ust_par_curve_2026_08_31
+    )
+
+    shifted = challenger.points[3].model_copy(
+        update={"maturity_date": date(2028, 8, 30)}
+    )
+    tampered = challenger.model_copy(
+        update={
+            "points": challenger.points[:3]
+            + [shifted]
+            + challenger.points[4:]
+        }
+    )
+
+    with pytest.raises(ValueError, match="Node date mismatch at 2.0Y"):
+        CurveBootstrapValidator().validate(
+            primary=primary, challenger=tampered
+        )

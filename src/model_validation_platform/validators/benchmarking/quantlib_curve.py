@@ -21,6 +21,11 @@ class QuantLibCurvePoint(BaseModel):
     par_rate_decimal: float
 
     discount_factor: float = Field(gt=0)
+
+    # Semiannually compounded zero rate on an
+    # ACT/365 Fixed time axis from the curve date to
+    # maturity_date (measured by QuantLib), the
+    # declared basis shared with the primary curve.
     zero_rate_decimal: float
 
     helper_type: str
@@ -704,14 +709,19 @@ class QuantLibParCurveChallenger:
                     )
                 )
 
+                act365_time = (
+                    ql.Actual365Fixed().yearFraction(
+                        term_structure.referenceDate(),
+                        ql_maturity_date,
+                    )
+                )
+
                 zero_rate = (
                     self._zero_rate_from_discount(
                         discount_factor=(
                             discount_factor
                         ),
-                        maturity_years=(
-                            maturity_years
-                        ),
+                        maturity_years=act365_time,
                     )
                 )
 
