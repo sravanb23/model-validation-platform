@@ -27,13 +27,42 @@ Every figure below is backed by a passing test or a script.
 | VaR methodologies | **3** (historical, parametric, Monte Carlo), each with ES | `tests/unit/test_*_var.py` |
 | Monte Carlo scenarios | **100,000 per run** (engine default) | `tests/unit/test_monte_carlo_var.py` |
 | Statistical VaR tests | **Kupiec POF + Christoffersen independence**, pinned to known answers | `tests/unit/test_kupiec.py`, `test_christoffersen.py`, `test_var_backtest.py` |
-| Rolling 250-day VaR backtest | Historical VaR only, **synthetic data**, script (no library code yet) | `scripts/backtest_historical_var.py` |
+| Rolling 250-day VaR + ES forecasts | **3 methods × 99% and 97.5%**, no look-ahead (planted-shock test), ES ≥ VaR on every date | `risk/var/rolling.py`, `tests/unit/test_rolling_var.py` |
 
 ¹ FRED's `DGS*` series republish the Treasury's own par yields, so this is a
 data-pipeline consistency check, not a comparison of independent sources.
 
 **All VaR, ES and backtest results so far use synthetic i.i.d. normal
 returns.** Scripts that use synthetic data print a `SYNTHETIC DATA` banner.
+
+### Rolling backtest on synthetic data
+
+**SYNTHETIC DATA:** 1,000 days of i.i.d. normal returns (seed 42) on a
+made-up 2-asset portfolio ($1.0m and $0.75m), so these numbers show the
+pipeline works and say nothing about real markets.
+
+Each forecast uses the 250 rows before its date, with position values held
+fixed, giving 750 forecasts per row. Monte Carlo uses 100,000 simulations
+with a seed per date. The tests are at 5% significance.
+
+| Method | Level | Expected | Exceptions | Kupiec LR (p) | Christoffersen LR (p) |
+|---|---|---:|---:|---|---|
+| Historical | 99% | 7.50 | 10 | 0.762 (0.38) pass | 0.271 (0.60) pass |
+| Historical | 97.5% | 18.75 | 20 | 0.084 (0.77) pass | 0.345 (0.56) pass |
+| Parametric | 99% | 7.50 | 13 | 3.342 (0.068) pass | 0.459 (0.50) pass |
+| Parametric | 97.5% | 18.75 | 23 | 0.923 (0.34) pass | 0.116 (0.73) pass |
+| Monte Carlo | 99% | 7.50 | 13 | 3.342 (0.068) pass | 0.459 (0.50) pass |
+| Monte Carlo | 97.5% | 18.75 | 23 | 0.923 (0.34) pass | 0.116 (0.73) pass |
+
+Sources:
+- Historical and parametric counts: `tests/unit/test_rolling_var.py`.
+- All rows: `scripts/backtest_var_methods.py`, whose output is reproducible.
+
+On normal data, Monte Carlo with normal draws estimates the same quantile
+as the parametric method, so their exception counts match. Monte Carlo is a
+check on the parametric engine here, not an independent model (task 1.4
+will test this formally). ES is computed on every date, but it is not
+backtested yet (task 1.7).
 
 ---
 
@@ -52,7 +81,7 @@ src/model_validation_platform/
 ├── instruments/
 │   ├── fixed_income/     FixedRateBond
 │   └── portfolio/        Position, Portfolio
-├── risk/var/             historical, parametric, Monte Carlo VaR + ES
+├── risk/var/             historical, parametric, Monte Carlo VaR + ES; rolling forecasts
 ├── validators/           INDEPENDENT validation of primary models
 │   ├── benchmarking/     QuantLib challengers and comparison logic
 │   └── backtesting/      exceptions, Kupiec, Christoffersen

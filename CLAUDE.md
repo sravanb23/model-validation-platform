@@ -50,7 +50,8 @@ src/model_validation_platform/
     fixed_income/     FixedRateBond (schedule, cash flows)
     portfolio/        Position, Portfolio
   risk/
-    var/              historical, parametric (with component VaR), Monte Carlo VaR + ES
+    var/              historical, parametric (with component VaR), Monte Carlo VaR + ES;
+                      rolling.py: rolling 250-row VaR/ES forecasts (no look-ahead)
     stress/           (empty — planned)
   validators/         INDEPENDENT validation of primary models
     benchmarking/     QuantLib challengers (bond, curve) and comparison logic

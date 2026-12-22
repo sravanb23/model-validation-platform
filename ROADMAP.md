@@ -6,8 +6,10 @@ Updated 2026-12-22 after:
 - Phase 0 (branch `phase-0-integrity`);
 - task 1.0 (branch `task-1.0-coupon-date-nodes`);
 - the P2/P3 fixes (branch `fix-p2-p3-loglinear-bills`).
-The first two are green in CI on Ubuntu and Windows. **142 tests pass.**
+The first two are green in CI on Ubuntu and Windows.
 All three are merged into `main` (PR #1), where CI is green.
+Task 1.1 (with 1.2) followed on branch `task-1.1-rolling-var`.
+**190 tests pass.**
 
 Planning update 2026-12-22 (no code changed):
 - Phase 7 (real data from free sources), Phase 8 (front end), Phase 9
@@ -57,8 +59,8 @@ Legend: ✅ built & tested · 🟡 partial · ❌ missing
 | Historical VaR + ES | ✅ | `risk/var/historical.py` |
 | Parametric VaR + ES + marginal/component VaR | ✅ | `risk/var/parametric.py` (Euler sums tested) |
 | Monte Carlo VaR + ES, 100K default sims, seeded | ✅ | `risk/var/monte_carlo.py` |
-| 250-day rolling window | 🟡 | Only in `scripts/backtest_historical_var.py`, Historical VaR only, **no tests** |
-| Rolling ES | ❌ | ES computed per call but never rolled or backtested |
+| 250-day rolling window | ✅ | `risk/var/rolling.py` (1.1): all 3 methods, 99% and 97.5%, no look-ahead tested; 100% coverage |
+| Rolling ES | ✅ | ES series next to VaR on every date, ES ≥ VaR tested for all 3 methods (1.2). ES itself is not backtested yet (1.7) |
 | Kupiec POF | ✅ | `validators/backtesting/kupiec.py`; LR / p-value pinned to 1e-10 (0.3) |
 | Christoffersen independence | ✅ | `validators/backtesting/christoffersen.py`; LR pinned to 1e-10 (0.3). Conditional coverage LR_cc still missing (1.3) |
 | Combined backtester | ✅ | `validators/backtesting/var_backtest.py`, 100% coverage (0.2) |
@@ -371,24 +373,31 @@ synthetic flat curve and the real 2026-08-31 curve with **unchanged**
 tolerances; the P1 tests are flipped to assert agreement; the README states
 the convention.
 
-**1.1 Rolling backtest in the library.** `validators/backtesting/rolling.py`:
-generic rolling-window forecaster over any of the 3 engines (window default
-250).
+**1.1 Rolling backtest in the library.** ✅ Done on branch
+`task-1.1-rolling-var`. `risk/var/rolling.py` forecasts with any of the 3
+engines; judging stays in `validators/backtesting` (`VaRBacktester` takes
+its series directly). `scripts/backtest_historical_var.py` now uses it, with
+identical output.
 *Done when:* tests prove there is no look-ahead (a huge shock planted at day *t*
 does not change the forecast for *t*), window length is respected, and all 3
-engines run through it.
-**Open decisions (asked 2026-12-22, not yet answered):**
-1. Location: `risk/var/rolling.py` (recommended: it computes) or `validators/backtesting/`.
-2. Whether to fold in 1.2 (ES series) now (recommended).
-3. P&L definition: static exposures with day *t* returns (recommended).
-4. Window: fixed sliding 250 (recommended) or expanding.
-5. Missing data: count 250 usable rows and fail clearly if too few
-   remain (recommended).
-6. Monte Carlo: 100K simulations in scripts, fewer in unit tests, seed =
-   base seed + day index.
-7. Confidence levels: 99% only, or 99% and 97.5%.
+engines run through it. A planted look-ahead bug (window shifted one day)
+makes 6 tests fail.
+**Decisions (owner, 2026-12-22):**
+1. Forecaster in `risk/var/rolling.py`; judging stays in `validators/`.
+2. ES included; 1.2 is done.
+3. Position values held fixed.
+4. Fixed window of 250 rows.
+5. Windows count usable rows (every instrument has a finite return);
+   fewer than 251 fails with the counts.
+6. Monte Carlo: 100K simulations. The per-date seed is derived from
+   (base seed, calendar date) with `np.random.SeedSequence`, not base
+   seed + row index, so a date keeps its seed when earlier history is
+   added or removed. Unit tests use 2,000 simulations, except one run at
+   the 100K default.
+7. Both 99% and 97.5% are run.
 
-**1.2 Rolling ES series.** Same runner records ES alongside VaR.
+**1.2 Rolling ES series.** ✅ Done with 1.1: the same runner records ES
+alongside VaR.
 *Done when:* tested for all 3 engines; ES ≥ VaR asserted on each date.
 
 **1.3 Christoffersen conditional coverage.** Add LR_cc = LR_uc + LR_ind (df=2)
@@ -402,6 +411,9 @@ VaR is within *k* × the analytic Monte Carlo standard error of the quantile
 
 **1.5 Backtest all 3 methods** via a script and a report table (synthetic, labeled).
 *Done when:* the script runs end to end and an integration test covers a small window.
+🟡 `scripts/backtest_var_methods.py` (from 1.1) prints the table and is
+reproducible. Still missing: LR_cc (1.3) in the table, and a test that runs
+the script itself.
 
 **1.6 Real returns: VaR method comparison on real history.** Run the 3
 methods (1.5) on a fixed-weight portfolio of Ken French daily industry

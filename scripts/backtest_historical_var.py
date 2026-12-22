@@ -1,5 +1,3 @@
-import pandas as pd
-
 from model_validation_platform.market_data.synthetic import (
     print_synthetic_banner,
     synthetic_normal_returns,
@@ -8,8 +6,8 @@ from model_validation_platform.instruments.portfolio import (
     Portfolio,
     Position,
 )
-from model_validation_platform.risk.var.historical import (
-    HistoricalVaREngine,
+from model_validation_platform.risk.var.rolling import (
+    RollingVaRForecaster,
 )
 from model_validation_platform.validators.backtesting.var_backtest import (
     VaRBacktester,
@@ -66,7 +64,10 @@ print(returns.attrs["source"])
 
 
 # -------------------------------------------------
-# Rolling VaR forecasts
+# Rolling VaR forecasts (library: risk/var/rolling.py)
+#
+# Each forecast uses only the 250 rows strictly
+# BEFORE its date; P&L uses fixed position values.
 # -------------------------------------------------
 
 window = 250
@@ -74,90 +75,19 @@ window = 250
 confidence_level = 0.99
 
 
-engine = HistoricalVaREngine(
-    min_observations=window
-)
+rolling = RollingVaRForecaster(
+    window=window,
+    confidence_levels=(confidence_level,),
+).run(
+    portfolio=portfolio,
+    returns=returns,
+    method="historical",
+).at(confidence_level)
 
 
-var_forecasts = []
+var_series = rolling.var_series()
 
-realized_pnl = []
-
-forecast_dates = []
-
-
-exposures = {
-    position.instrument_id:
-        position.market_value
-    for position
-    in portfolio.positions
-}
-
-
-for index in range(
-    window,
-    len(returns),
-):
-
-    # Everything strictly BEFORE
-    # the forecast date.
-
-    historical_window = (
-        returns.iloc[
-            index - window:
-            index
-        ]
-    )
-
-    forecast = engine.calculate(
-        portfolio=portfolio,
-        returns=historical_window,
-        confidence_level=(
-            confidence_level
-        ),
-    )
-
-    # The next observation is realized
-    # only after the forecast was made.
-
-    realized_returns = (
-        returns.iloc[index]
-    )
-
-    pnl = sum(
-        exposures[instrument_id]
-        * realized_returns[
-            instrument_id
-        ]
-        for instrument_id
-        in exposures
-    )
-
-    forecast_dates.append(
-        returns.index[index]
-    )
-
-    var_forecasts.append(
-        forecast.var
-    )
-
-    realized_pnl.append(
-        pnl
-    )
-
-
-var_series = pd.Series(
-    var_forecasts,
-    index=forecast_dates,
-    name="VaR",
-)
-
-
-pnl_series = pd.Series(
-    realized_pnl,
-    index=forecast_dates,
-    name="PnL",
-)
+pnl_series = rolling.realized_pnl_series()
 
 
 # -------------------------------------------------
