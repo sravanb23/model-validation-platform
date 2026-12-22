@@ -1,5 +1,5 @@
 """
-Rolling backtest of all three VaR methods at 99% and 97.5% (tasks 1.1, 1.2).
+Rolling backtest of all three VaR methods at 99% and 97.5% (tasks 1.1-1.3, 1.5).
 
 SYNTHETIC DATA: i.i.d. normal returns and a made-up 2-asset portfolio (the
 same data as scripts/backtest_historical_var.py). Results show the pipeline
@@ -7,8 +7,11 @@ works; they say nothing about real markets.
 
 Each forecast uses the 250 rows strictly before its date. Position values
 are fixed. Monte Carlo uses 100,000 simulations and a per-date seed.
-Judging (exceptions, Kupiec, Christoffersen) is done by
-validators/backtesting.
+Judging (exceptions, Kupiec, Christoffersen independence and conditional
+coverage) is done by validators/backtesting.
+
+tests/unit/test_backtest_var_methods_script.py runs this script and checks
+its table.
 
 Runtime: about 20 seconds, mostly Monte Carlo.
 """
@@ -72,6 +75,7 @@ header = (
     f"{'Method':<12} {'Level':>6} {'Obs':>5} {'Exp':>6} {'Exc':>4} "
     f"{'Kupiec LR':>10} {'p':>7} {'':>4} "
     f"{'Christ. LR':>10} {'p':>7} {'':>4} "
+    f"{'CC LR':>10} {'p':>7} {'':>4} "
     f"{'Mean VaR':>10} {'Mean ES':>10} {'ES>=VaR':>8}"
 )
 print(header)
@@ -103,6 +107,9 @@ for method in VAR_METHODS:
             f"{backtest.christoffersen.likelihood_ratio:>10.6f} "
             f"{backtest.christoffersen.p_value:>7.4f} "
             f"{'PASS' if backtest.christoffersen.passed else 'FAIL':>4} "
+            f"{backtest.conditional_coverage.likelihood_ratio:>10.6f} "
+            f"{backtest.conditional_coverage.p_value:>7.4f} "
+            f"{'PASS' if backtest.conditional_coverage.passed else 'FAIL':>4} "
             f"{var.mean():>10,.0f} {es.mean():>10,.0f} "
             f"{'yes' if (es >= var).all() else 'NO':>8}"
         )
@@ -110,6 +117,6 @@ for method in VAR_METHODS:
 print()
 print(
     f"Tests at {SIGNIFICANCE_LEVEL:.0%} significance. Kupiec: exception "
-    "count vs expected. Christoffersen: independence (clustering) of "
-    "exceptions."
+    "count vs expected (1 df). Christoffersen: independence (clustering) "
+    "of exceptions (1 df). CC: conditional coverage, LR_uc + LR_ind (2 df)."
 )

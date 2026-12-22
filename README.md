@@ -26,7 +26,7 @@ Every figure below is backed by a passing test or a script.
 | Challenger independence | **enforced by a static (AST) guard test** | `tests/unit/test_challenger_independence.py` |
 | VaR methodologies | **3** (historical, parametric, Monte Carlo), each with ES | `tests/unit/test_*_var.py` |
 | Monte Carlo scenarios | **100,000 per run** (engine default) | `tests/unit/test_monte_carlo_var.py` |
-| Statistical VaR tests | **Kupiec POF + Christoffersen independence**, pinned to known answers | `tests/unit/test_kupiec.py`, `test_christoffersen.py`, `test_var_backtest.py` |
+| Statistical VaR tests | **Kupiec POF, Christoffersen independence and conditional coverage**, pinned to known answers | `tests/unit/test_kupiec.py`, `test_christoffersen.py`, `test_conditional_coverage.py`, `test_var_backtest.py` |
 | Rolling 250-day VaR + ES forecasts | **3 methods × 99% and 97.5%**, no look-ahead (planted-shock test), ES ≥ VaR on every date | `risk/var/rolling.py`, `tests/unit/test_rolling_var.py` |
 
 ¹ FRED's `DGS*` series republish the Treasury's own par yields, so this is a
@@ -45,18 +45,22 @@ Each forecast uses the 250 rows before its date, with position values held
 fixed, giving 750 forecasts per row. Monte Carlo uses 100,000 simulations
 with a seed per date. The tests are at 5% significance.
 
-| Method | Level | Expected | Exceptions | Kupiec LR (p) | Christoffersen LR (p) |
-|---|---|---:|---:|---|---|
-| Historical | 99% | 7.50 | 10 | 0.762 (0.38) pass | 0.271 (0.60) pass |
-| Historical | 97.5% | 18.75 | 20 | 0.084 (0.77) pass | 0.345 (0.56) pass |
-| Parametric | 99% | 7.50 | 13 | 3.342 (0.068) pass | 0.459 (0.50) pass |
-| Parametric | 97.5% | 18.75 | 23 | 0.923 (0.34) pass | 0.116 (0.73) pass |
-| Monte Carlo | 99% | 7.50 | 13 | 3.342 (0.068) pass | 0.459 (0.50) pass |
-| Monte Carlo | 97.5% | 18.75 | 23 | 0.923 (0.34) pass | 0.116 (0.73) pass |
+| Method | Level | Expected | Exceptions | Kupiec LR (p) | Christoffersen LR (p) | Conditional coverage LR (p) |
+|---|---|---:|---:|---|---|---|
+| Historical | 99% | 7.50 | 10 | 0.762 (0.38) pass | 0.271 (0.60) pass | 1.033 (0.60) pass |
+| Historical | 97.5% | 18.75 | 20 | 0.084 (0.77) pass | 0.345 (0.56) pass | 0.429 (0.81) pass |
+| Parametric | 99% | 7.50 | 13 | 3.342 (0.068) pass | 0.459 (0.50) pass | 3.801 (0.15) pass |
+| Parametric | 97.5% | 18.75 | 23 | 0.923 (0.34) pass | 0.116 (0.73) pass | 1.039 (0.60) pass |
+| Monte Carlo | 99% | 7.50 | 13 | 3.342 (0.068) pass | 0.459 (0.50) pass | 3.801 (0.15) pass |
+| Monte Carlo | 97.5% | 18.75 | 23 | 0.923 (0.34) pass | 0.116 (0.73) pass | 1.039 (0.60) pass |
 
 Sources:
-- Historical and parametric counts: `tests/unit/test_rolling_var.py`.
-- All rows: `scripts/backtest_var_methods.py`, whose output is reproducible.
+- Every row: `tests/unit/test_backtest_var_methods_script.py`, which runs
+  `scripts/backtest_var_methods.py` and pins each value.
+- Historical and parametric counts are also in `tests/unit/test_rolling_var.py`.
+
+Conditional coverage is LR_uc + LR_ind with 2 degrees of freedom: Kupiec on
+all days plus independence on the day-to-day transitions.
 
 On normal data, Monte Carlo with normal draws estimates the same quantile
 as the parametric method, so their exception counts match. Monte Carlo is a
@@ -84,7 +88,7 @@ src/model_validation_platform/
 ├── risk/var/             historical, parametric, Monte Carlo VaR + ES; rolling forecasts
 ├── validators/           INDEPENDENT validation of primary models
 │   ├── benchmarking/     QuantLib challengers and comparison logic
-│   └── backtesting/      exceptions, Kupiec, Christoffersen
+│   └── backtesting/      exceptions, Kupiec, Christoffersen, conditional coverage
 ├── database/             SQLAlchemy persistence and lineage (SQLite)
 ├── api/                  FastAPI app (health endpoint only)
 └── config/               settings from .env

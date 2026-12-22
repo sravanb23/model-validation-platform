@@ -8,8 +8,9 @@ Updated 2026-12-22 after:
 - the P2/P3 fixes (branch `fix-p2-p3-loglinear-bills`).
 The first two are green in CI on Ubuntu and Windows.
 All three are merged into `main` (PR #1), where CI is green.
-Task 1.1 (with 1.2) followed on branch `task-1.1-rolling-var`.
-**190 tests pass.**
+Task 1.1 (with 1.2) followed on branch `task-1.1-rolling-var` (merged,
+PR #3), then 1.3 and 1.5 on branch `task-1.3-1.5-conditional-coverage`.
+**208 tests pass.**
 
 Planning update 2026-12-22 (no code changed):
 - Phase 7 (real data from free sources), Phase 8 (front end), Phase 9
@@ -62,7 +63,7 @@ Legend: ✅ built & tested · 🟡 partial · ❌ missing
 | 250-day rolling window | ✅ | `risk/var/rolling.py` (1.1): all 3 methods, 99% and 97.5%, no look-ahead tested; 100% coverage |
 | Rolling ES | ✅ | ES series next to VaR on every date, ES ≥ VaR tested for all 3 methods (1.2). ES itself is not backtested yet (1.7) |
 | Kupiec POF | ✅ | `validators/backtesting/kupiec.py`; LR / p-value pinned to 1e-10 (0.3) |
-| Christoffersen independence | ✅ | `validators/backtesting/christoffersen.py`; LR pinned to 1e-10 (0.3). Conditional coverage LR_cc still missing (1.3) |
+| Christoffersen independence | ✅ | `validators/backtesting/christoffersen.py`; LR pinned to 1e-10 (0.3). Conditional coverage LR_cc in `conditional_coverage.py` (1.3) |
 | Combined backtester | ✅ | `validators/backtesting/var_backtest.py`, 100% coverage (0.2) |
 | Real data | ❌ | All VaR/backtest runs use synthetic i.i.d. normal returns (seed 42), now labelled (0.7). Source open (D2) |
 
@@ -400,9 +401,14 @@ makes 6 tests fail.
 alongside VaR.
 *Done when:* tested for all 3 engines; ES ≥ VaR asserted on each date.
 
-**1.3 Christoffersen conditional coverage.** Add LR_cc = LR_uc + LR_ind (df=2)
+**1.3 Christoffersen conditional coverage.** ✅ Add LR_cc = LR_uc + LR_ind (df=2)
 to the backtest result.
 *Done when:* LR_cc is tested against hand-computed values.
+Done in `validators/backtesting/conditional_coverage.py`, reported by
+`VaRBacktester`. LR_uc is Kupiec on all T days and LR_ind is Christoffersen on
+the T − 1 transitions; the convention was fixed before any result was seen.
+p = exp(−LR_cc/2) (2 df) is asserted exactly. `overall_passed` is unchanged
+(Kupiec and independence); LR_cc has its own verdict.
 
 **1.4 MC vs parametric convergence test.** With the same inputs, assert MC
 VaR is within *k* × the analytic Monte Carlo standard error of the quantile
@@ -411,9 +417,10 @@ VaR is within *k* × the analytic Monte Carlo standard error of the quantile
 
 **1.5 Backtest all 3 methods** via a script and a report table (synthetic, labeled).
 *Done when:* the script runs end to end and an integration test covers a small window.
-🟡 `scripts/backtest_var_methods.py` (from 1.1) prints the table and is
-reproducible. Still missing: LR_cc (1.3) in the table, and a test that runs
-the script itself.
+✅ `scripts/backtest_var_methods.py` prints all six cases with Kupiec,
+Christoffersen and LR_cc. `tests/unit/test_backtest_var_methods_script.py`
+runs it end to end (100K Monte Carlo, ~30 s) and pins every exception count
+and statistic. The small-window coverage is in `test_rolling_var.py`.
 
 **1.6 Real returns: VaR method comparison on real history.** Run the 3
 methods (1.5) on a fixed-weight portfolio of Ken French daily industry

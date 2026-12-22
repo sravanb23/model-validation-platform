@@ -55,7 +55,8 @@ src/model_validation_platform/
     stress/           (empty — planned)
   validators/         INDEPENDENT validation of primary models
     benchmarking/     QuantLib challengers (bond, curve) and comparison logic
-    backtesting/      VaR exceptions, Kupiec POF, Christoffersen independence
+    backtesting/      VaR exceptions, Kupiec POF, Christoffersen independence,
+                      conditional coverage (LR_cc)
     sensitivity/      (empty — planned)
     diagnostics/      (empty — planned)
   database/           SQLAlchemy models + repository (SQLite in dev)

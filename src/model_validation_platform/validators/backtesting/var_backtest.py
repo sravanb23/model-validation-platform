@@ -5,6 +5,10 @@ from model_validation_platform.validators.backtesting.christoffersen import (
     ChristoffersenIndependenceTest,
     ChristoffersenTestResult,
 )
+from model_validation_platform.validators.backtesting.conditional_coverage import (
+    ConditionalCoverageResult,
+    ConditionalCoverageTest,
+)
 from model_validation_platform.validators.backtesting.exceptions import (
     VaRExceptionAnalyzer,
     VaRExceptionResult,
@@ -35,8 +39,14 @@ class VaRBacktestResult(BaseModel):
         ChristoffersenTestResult
     )
 
+    conditional_coverage: (
+        ConditionalCoverageResult
+    )
+
     @property
     def overall_passed(self) -> bool:
+        # Unchanged by task 1.3: Kupiec and Christoffersen independence.
+        # Conditional coverage is reported alongside with its own result.
         return (
             self.kupiec.passed
             and self.christoffersen.passed
@@ -101,6 +111,18 @@ class VaRBacktester:
             )
         )
 
+        conditional_coverage_result = (
+            ConditionalCoverageTest().run(
+                kupiec=kupiec_result,
+                christoffersen=(
+                    christoffersen_result
+                ),
+                significance_level=(
+                    significance_level
+                ),
+            )
+        )
+
         return VaRBacktestResult(
             model_name=model_name,
 
@@ -118,5 +140,9 @@ class VaRBacktester:
 
             christoffersen=(
                 christoffersen_result
+            ),
+
+            conditional_coverage=(
+                conditional_coverage_result
             ),
         )
