@@ -50,12 +50,16 @@ date here.
 - **What they say:** neither page has a copyright, public-domain or reuse
   statement. U.S. federal government works are generally not subject to
   copyright in the U.S., but that general rule is not a statement from this
-  site. The Privacy Policy and the XML developer notice were not read.
+  site.
+- **Re-checked 2026-12-22 (task 7.0):** the Privacy Policy (first ~40k of
+  ~59k characters verbatim, the rest summarized), the Daily Treasury Interest
+  Rate XML Feed page and the Developer Notice on XML changes. None states
+  copyright, reuse, automated-access or rate-limit terms. Silence is not
+  permission; the U.S. government-works rule remains the basis.
 - **Use:** already in use (the provider, the curve tests and the README
   figures). The 13 rates for 2026-08-31 are inlined in `tests/conftest.py`.
 - **History:** par yields are published back to 1990, which covers the 2008
   and March 2020 crisis replays.
-- **To do (task 7.0):** read the remaining policy pages and record the result.
 
 ### FRED API (in use)
 
@@ -74,7 +78,7 @@ date here.
 - **`VIXCLS`** is marked "Copyrighted: Citation Required", © Chicago Board
   Options Exchange. Getting it through FRED does not change the Cboe terms
   below.
-- **Gap:** the README does not yet carry the FRED notice. Task 7.0 adds it.
+- **Notice:** in the README since task 7.0.
 
 ### New York Fed: SOFR and reference rates
 
@@ -101,6 +105,10 @@ date here.
 - **Page:** <https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html>,
   read 2026-12-22. The first ~40k of ~84k characters were read verbatim; the
   rest came from a summary. No date is given for the terms.
+  **Re-checked 2026-12-22 at the start of task 1.6:** the three sentences
+  below are unchanged word for word. The page now also says: "You may use
+  the data if your use is consistent with these guidelines." The file
+  itself ends with "Copyright 2026 Eugene F. Fama and Kenneth R. French".
 - **Terms (verbatim):**
   - "Since it is available, we allow others to use it as academics would, to
     produce summary statistics, charts, and figures."

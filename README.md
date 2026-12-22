@@ -78,7 +78,7 @@ backtested yet (task 1.7).
 ```text
 src/model_validation_platform/
 ├── market_data/
-│   ├── providers/        Treasury (XML) and FRED (REST) loaders
+│   ├── providers/        Treasury (XML), FRED (REST) and Ken French (ZIP/CSV) loaders
 │   ├── schemas/          canonical Pydantic schemas
 │   ├── validation/       curve quality checks, Treasury vs FRED
 │   └── synthetic.py      labelled synthetic data generators
@@ -245,6 +245,17 @@ computations. `scripts/backtest_historical_var.py` runs a rolling 250-day,
 out-of-sample Historical VaR backtest on synthetic returns. The forecast for
 day *t* uses only days *t−250 … t−1*.
 
+Monte Carlo VaR and ES are checked against the parametric values within 4
+derived Monte Carlo standard errors at 100,000 simulations. A calibration
+test over 400 seeds checks the standard-error formulas themselves
+(`tests/unit/test_monte_carlo_convergence.py`).
+
+A loader for the Ken French Data Library and a real-history backtest script
+(`scripts/backtest_ken_french_var.py`) exist and are tested on synthetic
+files. Results on the real data are not published here yet: the library
+does not allow redistribution, and publishing derived results needs the
+owner's approval (see DATA.md).
+
 ---
 
 ## Validation principles
@@ -304,6 +315,8 @@ Example scripts (run from the project root with the venv interpreter):
 | `scripts/validate_bond_quantlib.py` | primary vs QuantLib bond | real curve, hypothetical bond |
 | `scripts/compare_var_methods.py` | the 3 VaR methods side by side | **synthetic** |
 | `scripts/backtest_historical_var.py` | rolling Historical VaR backtest | **synthetic** |
+| `scripts/backtest_var_methods.py` | rolling backtest, 3 methods × 99% / 97.5%, with conditional coverage | **synthetic** |
+| `scripts/backtest_ken_french_var.py` | the same on Ken French industry portfolios, full history and crisis windows | real (downloads; results not published) |
 
 ---
 
@@ -313,3 +326,6 @@ Independent educational and research project. It is not affiliated with or
 endorsed by MSCI, QuantLib, the Federal Reserve or the U.S. Treasury, and
 uses no proprietary code or data. Public market data and open-source
 libraries are used.
+
+This product uses the FRED® API but is not endorsed or certified by the
+Federal Reserve Bank of St. Louis.

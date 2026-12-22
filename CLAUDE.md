@@ -39,7 +39,8 @@ network and need `FRED_API_KEY` in `.env` (copy `.env.example`).
 ```text
 src/model_validation_platform/
   market_data/
-    providers/        Treasury (XML par curve) and FRED (REST) loaders
+    providers/        Treasury (XML par curve), FRED (REST), Ken French (ZIP/CSV) loaders
+    downloads.py      RawDataStore: downloads into data/raw with a manifest (data rules)
     schemas/          canonical Pydantic market-data and yield-curve schemas
     validation/       curve quality checks, Treasury-vs-FRED cross-source checks
     synthetic.py      labelled synthetic data generators (use for ALL made-up data)

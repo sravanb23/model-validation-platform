@@ -10,7 +10,8 @@ The first two are green in CI on Ubuntu and Windows.
 All three are merged into `main` (PR #1), where CI is green.
 Task 1.1 (with 1.2) followed on branch `task-1.1-rolling-var` (merged,
 PR #3), then 1.3 and 1.5 on branch `task-1.3-1.5-conditional-coverage`.
-**214 tests pass.**
+Then 1.4, 1.6, 7.0 and 7.1 (industry files) on branch
+`task-1.4-1.6-real-history`. **266 tests pass.**
 
 Planning update 2026-12-22 (no code changed):
 - Phase 7 (real data from free sources), Phase 8 (front end), Phase 9
@@ -418,6 +419,13 @@ pass, LR_cc 6.13 fails).
 VaR is within *k* × the analytic Monte Carlo standard error of the quantile
 (the tolerance is derived, not guessed).
 *Done when:* the test passes with the derivation documented in the test.
+✅ `tests/unit/test_monte_carlo_convergence.py`. SE_VaR = σ√(q(1−q)/N)/φ(z)
+and SE_ES from the Manistre–Hancock tail-mean variance; K = 4 SE
+(2·(1−Φ(4)) = 6.3e-5 per comparison). Twelve fixed-seed cases at
+N = 100,000 (two portfolios, both levels, three seeds) pass for VaR and ES. A
+calibration test checks the SE formulas over 400 seeds: standardized errors
+have mean ≈ 0 and sd ≈ 1, within 4× their own sampling error. Resolution:
+4 SE at 99% corresponds to a 2.0% relative error in volatility.
 
 **1.5 Backtest all 3 methods** via a script and a report table (synthetic, labeled).
 *Done when:* the script runs end to end and an integration test covers a small window.
@@ -441,6 +449,15 @@ is committed (no redistribution).
   the same format.
 - The README shows the table **only after** publishing is approved in
   DATA.md, citing the library and the date range.
+
+🟡 Built: `scripts/backtest_ken_french_var.py` (10 industries, value-weighted,
+$1m hypothetical position in each, full history 1926–2026). Periods, window,
+levels, simulations and seed were fixed before any result was seen. Forecasts
+are cached in `data/cache/ken_french/` keyed by the file's SHA-256, and
+`validators/backtesting/periods.py` judges each period.
+`tests/unit/test_backtest_ken_french_script.py` runs the script on a
+synthetic file of the same format. **Results were shown to the owner and not
+published**; the README gets them only after approval in DATA.md.
 
 **1.7 (Go further) ES backtest.** Acerbi–Szekely Z2 test, plus Basel
 traffic-light zones for VaR.
@@ -595,6 +612,10 @@ Also:
 - A test runs `git check-ignore` on `data/raw/x` and `data/cache/x`.
 - The FRED notice is in the README.
 
+✅ `market_data/downloads.py` (`RawDataStore`), tested in
+`tests/unit/test_downloads.py`. The FRED notice is in the README. The
+Treasury policy pages were read and recorded in DATA.md.
+
 **7.1 Ken French loader.** Parse the daily industry-portfolio and factor
 ZIP/CSV files:
 - multiple header blocks;
@@ -607,6 +628,11 @@ ZIP/CSV files:
   cover parsing, the percent conversion (known answer), missing codes and
   a malformed file.
 - A script fetches the real files into `data/raw/ken_french/`.
+
+🟡 Industry-portfolio files are done (`market_data/providers/ken_french.py`,
+`tests/unit/test_ken_french_provider.py`, fetched by the 1.6 script). The
+factor files (different layout) are still to do; they are first needed in
+Phase 4.
 
 **7.2 Reserved.** Real-history VaR comparison is task 1.6.
 
