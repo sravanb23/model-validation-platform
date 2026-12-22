@@ -151,16 +151,14 @@ class CurveBootstrapValidator:
                 "use different curve dates."
             )
 
+        # Every primary node, bills included: the
+        # challenger fits the 1M-4M quotes too.
         primary_lookup = {
             round(
                 point.maturity_years,
                 10,
             ): point
             for point in primary.points
-            if (
-                point.maturity_years
-                >= 0.5
-            )
         }
 
         nodes = []
@@ -185,6 +183,20 @@ class CurveBootstrapValidator:
                     "Primary bootstrap has "
                     "no matching point at "
                     f"{challenger_point.maturity_years}Y."
+                )
+
+            # Both models must place the node on the
+            # same calendar date, or their zero rates
+            # are not comparable.
+            if (
+                primary_point.maturity_date
+                != challenger_point.maturity_date
+            ):
+                raise ValueError(
+                    "Node date mismatch at "
+                    f"{challenger_point.maturity_years}Y: "
+                    f"primary {primary_point.maturity_date}, "
+                    f"challenger {challenger_point.maturity_date}."
                 )
 
             discount_factor_difference = abs(

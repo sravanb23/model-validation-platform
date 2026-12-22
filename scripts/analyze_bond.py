@@ -7,8 +7,16 @@ from model_validation_platform.analytics_engine.curves.zero_curve import (
 from model_validation_platform.analytics_engine.fixed_income.bond_pricing import (
     BondAnalyticsEngine,
 )
+from model_validation_platform.market_data.synthetic import (
+    print_synthetic_banner,
+)
 from model_validation_platform.instruments.fixed_income.bond import (
     FixedRateBond,
+)
+
+
+print_synthetic_banner(
+    "made-up zero curve and hypothetical bond"
 )
 
 
@@ -34,7 +42,7 @@ bond = FixedRateBond(
 
 
 curve = ZeroRateCurve(
-    curve_id="DEMO_ZERO_CURVE",
+    curve_id="SYNTHETIC_DEMO_ZERO_CURVE",
     curve_date=valuation_date,
     compounding_frequency=2,
     points=[

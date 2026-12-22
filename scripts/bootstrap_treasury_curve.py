@@ -78,12 +78,13 @@ print()
 
 print(
     f"{'Maturity':>10}"
+    f"{'Node Date':>12}"
     f"{'Par Yield':>15}"
     f"{'Zero Rate':>15}"
     f"{'Discount Factor':>20}"
 )
 
-print("-" * 60)
+print("-" * 72)
 
 
 display_maturities = {
@@ -116,6 +117,7 @@ for point in result.points:
 
     print(
         f"{point.maturity_years:>9.3f}Y"
+        f"  {point.maturity_date}"
         f"{point.par_rate_decimal * 100:>14.4f}%"
         f"{point.zero_rate_decimal * 100:>14.4f}%"
         f"{point.discount_factor:>20.8f}"
@@ -123,6 +125,10 @@ for point in result.points:
 
 
 print()
+print(
+    "Zero rates: semiannual compounding, ACT/365 time "
+    "from the curve date to each node's actual date."
+)
 print(
     f"Bootstrap Points: "
     f"{len(result.points)}"

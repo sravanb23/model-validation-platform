@@ -1,10 +1,29 @@
+"""
+Independent QuantLib bond challenger.
+
+The challenger builds its own curve from raw par quotes and its own schedule
+(CLAUDE.md rule 1), so its price is a full-chain comparison with the primary
+model. These tests check:
+
+1. the challenger against closed-form known answers;
+2. primary vs challenger cash flows (must match exactly);
+3. price agreement for bonds whose coupons fall on curve nodes. Finding P1
+   (primary time-axis mismatch) was fixed in ROADMAP task 1.0 by placing
+   curve nodes on actual coupon dates;
+4. price agreement for bonds whose coupons fall BETWEEN nodes. Findings P2
+   (interpolation method) and P3 (challenger ignored the bill quotes) were
+   fixed by adopting log-linear discount interpolation as the convention and
+   giving the challenger the 1M-4M bill helpers;
+5. primary vs challenger yield and risk metrics at a COMMON price, which
+   isolates the metric implementations from the curve difference.
+"""
+
 from datetime import date
 
 import pytest
 
-from model_validation_platform.analytics_engine.curves.zero_curve import (
-    ZeroRateCurve,
-    ZeroRatePoint,
+from model_validation_platform.analytics_engine.curves.bootstrap import (
+    ParCurveBootstrapper,
 )
 from model_validation_platform.analytics_engine.fixed_income.bond_pricing import (
     BondAnalyticsEngine,
@@ -20,170 +39,347 @@ from model_validation_platform.validators.benchmarking.quantlib_bond import (
 )
 
 
-VALUATION_DATE = date(
-    2026,
-    9,
-    1,
+FLAT_DATE = date(2026, 9, 1)
+FLAT_PAR = 0.0475
+
+# Tolerance for QuantLib-vs-closed-form checks: QuantLib's iterative
+# bootstrap converges discount factors to ~1e-12; on a 1,000,000 face with
+# 10 flows that bounds the price error near 1e-5 dollars. 1e-4 leaves a 10x
+# margin. This is a derived bound, not a tuned value.
+QL_BOOTSTRAP_PRICE_TOL = 1e-4
+
+
+def _bond(
+    valuation_date: date,
+    maturity_date: date,
+    coupon_rate: float = 0.05,
+) -> FixedRateBond:
+    return FixedRateBond(
+        instrument_id="VALIDATION_BOND",
+        face_value=1_000_000.0,
+        coupon_rate=coupon_rate,
+        issue_date=valuation_date,
+        maturity_date=maturity_date,
+        coupon_frequency=2,
+    )
+
+
+def _closed_form_price_on_flat_par_curve(
+    coupon_rate: float,
+    par_rate: float,
+    periods: int,
+    face: float,
+) -> float:
+    """
+    On a flat semiannual par curve, every coupon date's discount factor is
+    v**k with v = 1 / (1 + par/2): sum of coupons and principal at v**k.
+    """
+
+    v = 1.0 / (1.0 + par_rate / 2.0)
+    coupon = face * coupon_rate / 2.0
+
+    return (
+        sum(coupon * v**k for k in range(1, periods + 1))
+        + face * v**periods
+    )
+
+
+# -------------------------------------------------------------------------
+# 1. Known answers
+# -------------------------------------------------------------------------
+
+
+def test_challenger_matches_closed_form_on_flat_par_curve(
+    synthetic_flat_par_curve,
+):
+    bond = _bond(FLAT_DATE, date(2031, 9, 1))
+
+    result = QuantLibBondChallenger().value(
+        bond=bond,
+        par_curve=synthetic_flat_par_curve,
+        valuation_date=FLAT_DATE,
+    )
+
+    expected = _closed_form_price_on_flat_par_curve(
+        0.05, FLAT_PAR, 10, 1_000_000.0
+    )
+
+    assert result.dirty_price == pytest.approx(
+        expected, abs=QL_BOOTSTRAP_PRICE_TOL
+    )
+
+    v = 1.0 / (1.0 + FLAT_PAR / 2.0)
+
+    for k, flow in enumerate(result.cash_flows, start=1):
+        assert flow.discount_factor == pytest.approx(v**k, abs=1e-12)
+
+
+def test_challenger_prices_par_bond_at_par(
+    synthetic_flat_par_curve,
+):
+    bond = _bond(
+        FLAT_DATE, date(2031, 9, 1), coupon_rate=FLAT_PAR
+    )
+
+    result = QuantLibBondChallenger().value(
+        bond=bond,
+        par_curve=synthetic_flat_par_curve,
+        valuation_date=FLAT_DATE,
+    )
+
+    assert result.dirty_price == pytest.approx(
+        1_000_000.0, abs=QL_BOOTSTRAP_PRICE_TOL
+    )
+
+
+def test_challenger_rejects_mismatched_curve_date(
+    synthetic_flat_par_curve,
+):
+    bond = _bond(FLAT_DATE, date(2031, 9, 1))
+
+    with pytest.raises(ValueError, match="Curve date"):
+        QuantLibBondChallenger().value(
+            bond=bond,
+            par_curve=synthetic_flat_par_curve,
+            valuation_date=date(2026, 9, 2),
+        )
+
+
+# -------------------------------------------------------------------------
+# 2-3. Primary vs challenger: cash flows match, price gap localized
+# -------------------------------------------------------------------------
+
+
+def _run_both(par_curve, valuation_date, maturity_date):
+    bond = _bond(valuation_date, maturity_date)
+
+    zero_curve = (
+        ParCurveBootstrapper().bootstrap(par_curve).zero_curve
+    )
+
+    primary = BondAnalyticsEngine().analyze(
+        bond=bond,
+        curve=zero_curve,
+        valuation_date=valuation_date,
+    )
+
+    challenger = QuantLibBondChallenger().value(
+        bond=bond,
+        par_curve=par_curve,
+        valuation_date=valuation_date,
+    )
+
+    validation = BondBenchmarkValidator().validate(
+        bond=bond,
+        primary=primary,
+        challenger=challenger,
+    )
+
+    return bond, zero_curve, primary, challenger, validation
+
+
+def test_independent_cash_flows_match_primary(
+    synthetic_flat_par_curve,
+):
+    *_, validation = _run_both(
+        synthetic_flat_par_curve, FLAT_DATE, date(2031, 9, 1)
+    )
+
+    cash_flows = validation.cash_flow_comparison
+
+    assert cash_flows.dates_match is True
+    assert cash_flows.primary_count == 10
+    assert cash_flows.challenger_count == 10
+    assert cash_flows.max_amount_difference <= 0.01
+    assert cash_flows.passed is True
+
+
+def test_on_node_bond_agrees_on_flat_curve(
+    synthetic_flat_par_curve,
+):
+    """
+    Fixed finding P1. Every coupon of this bond falls on a curve node, so
+    both models discount each flow with the factor solved for its date:
+    v**k on a flat par curve, v = 1 / (1 + par/2).
+    """
+
+    bond, zero_curve, primary, challenger, validation = _run_both(
+        synthetic_flat_par_curve, FLAT_DATE, date(2031, 9, 1)
+    )
+
+    v = 1.0 / (1.0 + FLAT_PAR / 2.0)
+
+    for k, (primary_flow, challenger_flow) in enumerate(
+        zip(bond.cash_flows(FLAT_DATE), challenger.cash_flows),
+        start=1,
+    ):
+        days = (primary_flow.payment_date - FLAT_DATE).days
+
+        assert zero_curve.discount_factor(days / 365.0) == pytest.approx(
+            v**k, abs=1e-12
+        )
+        assert challenger_flow.discount_factor == pytest.approx(
+            v**k, abs=1e-12
+        )
+
+    # Before task 1.0 the gap was $102.32. Unchanged $0.01 tolerances.
+    assert abs(challenger.dirty_price - primary.dirty_price) <= 0.01
+    assert validation.overall_passed is True
+
+
+def test_real_curve_2026_08_31_regression(ust_par_curve_2026_08_31):
+    """
+    Pinned full-chain result on the real Treasury curve for 2026-08-31,
+    for the README example bond (1,000,000 face, 5% semiannual, 5 years).
+    Before task 1.0: primary 1,022,556.74, gap $106.46.
+    """
+
+    valuation_date = date(2026, 8, 31)
+
+    _, _, primary, challenger, validation = _run_both(
+        ust_par_curve_2026_08_31, valuation_date, date(2031, 8, 31)
+    )
+
+    assert primary.dirty_price == pytest.approx(1_022_663.20, abs=0.005)
+    assert challenger.dirty_price == pytest.approx(
+        1_022_663.20, abs=0.005
+    )
+    assert abs(challenger.dirty_price - primary.dirty_price) <= 0.01
+
+    assert validation.cash_flow_comparison.passed is True
+    assert validation.overall_passed is True
+
+
+# -------------------------------------------------------------------------
+# 4. Off-node bonds (findings P2 and P3, fixed)
+# -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "issue_date, maturity_date, first_coupon",
+    [
+        # Gaps before the P2/P3 fix: -10.81 and -55.08 (after task 1.0);
+        # -55.70 and +31.33 before task 1.0.
+        (date(2025, 3, 15), date(2030, 3, 15), date(2026, 9, 15)),
+        (date(2021, 11, 15), date(2031, 11, 15), date(2026, 11, 15)),
+    ],
 )
+def test_off_node_bonds_agree(
+    ust_par_curve_2026_08_31,
+    issue_date,
+    maturity_date,
+    first_coupon,
+):
+    """
+    Seasoned bonds valued on 2026-08-31 pay on the 15th, between curve nodes.
+    Both models now interpolate log discount factors linearly in ACT/365 time
+    (P2) and both fit the 1M-4M bill quotes (P3), so every flow, including
+    the first coupon before 6M, gets the same discount factor.
+    """
 
-
-def test_quantlib_matches_primary_engine():
+    valuation_date = date(2026, 8, 31)
 
     bond = FixedRateBond(
         instrument_id="VALIDATION_BOND",
         face_value=1_000_000.0,
         coupon_rate=0.05,
-        issue_date=VALUATION_DATE,
-        maturity_date=date(
-            2031,
-            9,
-            1,
-        ),
+        issue_date=issue_date,
+        maturity_date=maturity_date,
         coupon_frequency=2,
     )
 
-    curve = ZeroRateCurve(
-        curve_id="FLAT_CURVE",
-        curve_date=VALUATION_DATE,
-        compounding_frequency=2,
-        points=[
-            ZeroRatePoint(
-                time_years=0.1,
-                rate=0.0475,
-            ),
-            ZeroRatePoint(
-                time_years=30.0,
-                rate=0.0475,
-            ),
-        ],
+    zero_curve = (
+        ParCurveBootstrapper()
+        .bootstrap(ust_par_curve_2026_08_31)
+        .zero_curve
     )
 
-    primary_engine = (
-        BondAnalyticsEngine()
-    )
-
-    primary_result = (
-        primary_engine.analyze(
-            bond=bond,
-            curve=curve,
-            valuation_date=(
-                VALUATION_DATE
-            ),
-        )
-    )
-
-    challenger_engine = (
-        QuantLibBondChallenger()
-    )
-
-    challenger_result = (
-        challenger_engine.value(
-            bond=bond,
-            curve=curve,
-            valuation_date=(
-                VALUATION_DATE
-            ),
-        )
-    )
-
-    validator = (
-        BondBenchmarkValidator()
-    )
-
-    result = validator.validate(
+    primary = BondAnalyticsEngine().analyze(
         bond=bond,
-        primary=primary_result,
-        challenger=challenger_result,
-        price_tolerance=0.01,
-        cash_flow_tolerance=0.01,
+        curve=zero_curve,
+        valuation_date=valuation_date,
     )
 
-    assert (
-        result.cash_flow_comparison.dates_match
-        is True
+    challenger = QuantLibBondChallenger().value(
+        bond=bond,
+        par_curve=ust_par_curve_2026_08_31,
+        valuation_date=valuation_date,
     )
 
-    assert (
-        result.cash_flow_comparison
-        .max_amount_difference
-        == pytest.approx(
-            0.0,
-            abs=0.01,
+    assert challenger.cash_flows[0].payment_date == first_coupon
+
+    for primary_flow, challenger_flow in zip(
+        bond.cash_flows(valuation_date), challenger.cash_flows
+    ):
+        t = (primary_flow.payment_date - valuation_date).days / 365.0
+
+        assert challenger_flow.discount_factor == pytest.approx(
+            zero_curve.discount_factor(t), abs=1e-12
         )
+
+    validation = BondBenchmarkValidator().validate(
+        bond=bond, primary=primary, challenger=challenger
     )
 
-    assert (
-        result.price_comparison
-        .absolute_difference
-        <= 0.01
-    )
-    
-    assert (
-        primary_result.yield_to_maturity
-        == pytest.approx(
-            challenger_result.yield_to_maturity,
-            abs=1e-8,
-        )
+    # Unchanged $0.01 tolerance.
+    assert abs(challenger.dirty_price - primary.dirty_price) <= 0.01
+    assert validation.overall_passed is True
+
+
+# -------------------------------------------------------------------------
+# 5. Yield and risk metric implementations at a common price
+# -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "fixture_name, valuation_date, maturity_date",
+    [
+        ("synthetic_flat_par_curve", FLAT_DATE, date(2031, 9, 1)),
+        ("ust_par_curve_2026_08_31", date(2026, 8, 31), date(2031, 8, 31)),
+    ],
+)
+def test_yield_metrics_agree_at_common_price(
+    request, fixture_name, valuation_date, maturity_date
+):
+    par_curve = request.getfixturevalue(fixture_name)
+
+    bond = _bond(valuation_date, maturity_date)
+
+    challenger = QuantLibBondChallenger().value(
+        bond=bond,
+        par_curve=par_curve,
+        valuation_date=valuation_date,
     )
 
-    assert (
-        primary_result.macaulay_duration
-        == pytest.approx(
-            challenger_result.macaulay_duration,
-            abs=1e-6,
-        )
+    engine = BondAnalyticsEngine()
+
+    primary_yield = engine.yield_to_maturity(
+        bond=bond,
+        valuation_date=valuation_date,
+        market_price=challenger.dirty_price,
     )
 
-    assert (
-        primary_result.modified_duration
-        == pytest.approx(
-            challenger_result.modified_duration,
-            abs=1e-6,
-        )
+    (
+        macaulay,
+        modified,
+        convexity,
+        dv01,
+    ) = engine.risk_metrics(
+        bond=bond,
+        valuation_date=valuation_date,
+        market_price=challenger.dirty_price,
+        yield_to_maturity=primary_yield,
     )
 
-    assert (
-        primary_result.convexity
-        == pytest.approx(
-            challenger_result.convexity,
-            abs=1e-5,
-        )
+    # Same tolerances as BondBenchmarkValidator defaults.
+    assert primary_yield == pytest.approx(
+        challenger.yield_to_maturity, abs=1e-8
     )
-
-    assert (
-        primary_result.dv01
-        == pytest.approx(
-            challenger_result.dv01,
-            abs=0.01,
-        )
+    assert macaulay == pytest.approx(
+        challenger.macaulay_duration, abs=1e-6
     )
-
-    assert (
-        result.yield_comparison.passed
-        is True
+    assert modified == pytest.approx(
+        challenger.modified_duration, abs=1e-6
     )
-
-    assert (
-        result.macaulay_duration_comparison.passed
-        is True
-    )
-
-    assert (
-        result.modified_duration_comparison.passed
-        is True
-    )
-
-    assert (
-        result.convexity_comparison.passed
-        is True
-    )
-
-    assert (
-        result.dv01_comparison.passed
-        is True
-    )
-
-    assert (
-        result.overall_passed
-        is True
-    )
+    assert convexity == pytest.approx(challenger.convexity, abs=1e-5)
+    assert dv01 == pytest.approx(challenger.dv01, abs=0.01)

@@ -11,6 +11,9 @@ class DataSource(str, Enum):
     KENNETH_FRENCH = "KENNETH_FRENCH"
     MANUAL = "MANUAL"
 
+    # Generated / simulated data (CLAUDE.md rule 4).
+    SYNTHETIC = "SYNTHETIC"
+
 
 class MarketDataObservation(BaseModel):
     """

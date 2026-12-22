@@ -1,972 +1,279 @@
 # Financial Model Validation & Risk Analytics Platform
 
-An independent, Python-based financial model validation and risk analytics platform designed to reproduce core workflows used in institutional model validation: market-data controls, independent challenger models, pricing and risk analytics, portfolio VaR, statistical backtesting, regression testing, and model diagnostics.
+A Python/QuantLib platform for independent financial model validation:
+market-data controls, curve construction, fixed-income pricing and risk,
+portfolio VaR and Expected Shortfall, statistical VaR backtesting, and
+challenger models that are kept independent of the models they challenge.
 
-The platform is being developed as a modular validation environment rather than a collection of standalone pricing notebooks. Primary analytical implementations are independently challenged against benchmark implementations such as QuantLib, with discrepancies investigated at the level of cash flows, conventions, curves, sensitivities, and numerical assumptions.
-
----
-
-## Current Validation Metrics
-
-| Capability | Current Result |
-|---|---:|
-| U.S. Treasury curve coverage | **13 tenors, 1M–30Y** |
-| Treasury/FRED cross-source comparisons | **11 comparable tenors** |
-| Bootstrapped zero-curve nodes | **60 nodes, 6M–30Y** |
-| QuantLib curve benchmark | **60 / 60 nodes passing current validation** |
-| VaR methodologies | **3** |
-| Monte Carlo portfolio simulations | **100,000 scenarios/run** |
-| Rolling VaR estimation window | **250 observations** |
-| Statistical VaR tests | **Kupiec + Christoffersen** |
-| Independent bond challenger | **QuantLib** |
-| Investigated pricing discrepancy | **$585 → $0 validated difference** |
+This README describes only what is built and tested. Planned work, open
+findings and the status of each target capability are in
+[ROADMAP.md](ROADMAP.md).
 
 ---
 
-## Why This Project
+## Current validation metrics
 
-Financial model validation requires more than implementing formulas.
+Every figure below is backed by a passing test or a script.
 
-A robust validation process should independently assess:
+| Capability | Result | Evidence |
+|---|---:|---|
+| U.S. Treasury par curve coverage | **13 tenors, 1M–30Y** | `market_data/providers/treasury.py`, `tests/unit/test_treasury_provider.py` |
+| Treasury vs FRED reconciliation | **11 tenors, 2 sources** ¹ | `market_data/validation/treasury_fred.py`, `tests/unit/test_treasury_fred_curve_validation.py` |
+| Bootstrapped zero curve | **60 semiannual nodes, 6M–30Y** (plus the 1M–4M bill points) | `tests/unit/test_curve_bootstrap.py` |
+| QuantLib curve challenger | **64 / 64 nodes pass** (4 bill + 60 semiannual; real 2026-08-31 curve and a synthetic flat curve) | `tests/unit/test_quantlib_curve_validation.py` |
+| Independent bond challenger (QuantLib) | **all 4 tested bonds agree within $0.01** (largest residual $1e-9), both on and between curve nodes; before fixes P1–P3 the gaps were up to $106.46 |  `tests/unit/test_quantlib_bond_challenger.py` |
+| Historical bond discrepancy | **$585.07 reproduced and root-caused** (30/360 vs ACT/ACT coupons) | `tests/unit/test_bond_discrepancy_regression.py` |
+| Challenger independence | **enforced by a static (AST) guard test** | `tests/unit/test_challenger_independence.py` |
+| VaR methodologies | **3** (historical, parametric, Monte Carlo), each with ES | `tests/unit/test_*_var.py` |
+| Monte Carlo scenarios | **100,000 per run** (engine default) | `tests/unit/test_monte_carlo_var.py` |
+| Statistical VaR tests | **Kupiec POF + Christoffersen independence**, pinned to known answers | `tests/unit/test_kupiec.py`, `test_christoffersen.py`, `test_var_backtest.py` |
+| Rolling 250-day VaR backtest | Historical VaR only, **synthetic data**, script (no library code yet) | `scripts/backtest_historical_var.py` |
 
-- model methodology,
-- market-data quality,
-- instrument conventions,
-- numerical implementation,
-- pricing accuracy,
-- risk sensitivities,
-- portfolio risk estimates,
-- statistical model performance,
-- model limitations,
-- and discrepancies between production and challenger results.
+¹ FRED's `DGS*` series republish the Treasury's own par yields, so this is a
+data-pipeline consistency check, not a comparison of independent sources.
 
-This project therefore separates:
-
-```text
-Market Data
-    ↓
-Instrument Models
-    ↓
-Analytics Engine
-    ↓
-Portfolio Risk
-    ↓
-Independent Challenger Models
-    ↓
-Statistical / Regression Validation
-    ↓
-Diagnostics & Reporting
-```
+**All VaR, ES and backtest results so far use synthetic i.i.d. normal
+returns.** Scripts that use synthetic data print a `SYNTHETIC DATA` banner.
 
 ---
 
-# Architecture
+## Architecture
 
 ```text
 src/model_validation_platform/
-│
-├── analytics_engine/
-│   ├── curves/
-│   │   ├── bootstrap.py
-│   │   └── zero_curve.py
-│   │
-│   └── fixed_income/
-│       └── bond_pricing.py
-│
-├── instruments/
-│   ├── fixed_income/
-│   │   └── bond.py
-│   │
-│   └── portfolio/
-│       ├── position.py
-│       └── portfolio.py
-│
 ├── market_data/
-│   ├── providers/
-│   │   ├── base.py
-│   │   ├── fred.py
-│   │   └── treasury.py
-│   │
-│   ├── schemas/
-│   └── validation/
-│
-├── risk/
-│   ├── var/
-│   │   ├── historical.py
-│   │   ├── parametric.py
-│   │   └── monte_carlo.py
-│   │
-│   └── stress/
-│
-├── validators/
-│   ├── benchmarking/
-│   │   ├── quantlib_bond.py
-│   │   ├── bond_validation.py
-│   │   ├── quantlib_curve.py
-│   │   └── curve_validation.py
-│   │
-│   ├── backtesting/
-│   │   ├── exceptions.py
-│   │   ├── kupiec.py
-│   │   ├── christoffersen.py
-│   │   └── var_backtest.py
-│   │
-│   ├── sensitivity/
-│   └── diagnostics/
-│
-├── database/
-├── api/
-├── factor_models/
-├── reports/
-└── xml/
+│   ├── providers/        Treasury (XML) and FRED (REST) loaders
+│   ├── schemas/          canonical Pydantic schemas
+│   ├── validation/       curve quality checks, Treasury vs FRED
+│   └── synthetic.py      labelled synthetic data generators
+├── analytics_engine/     PRIMARY models
+│   ├── curves/           par-to-zero bootstrap, zero curve
+│   └── fixed_income/     bond pricing and risk
+├── instruments/
+│   ├── fixed_income/     FixedRateBond
+│   └── portfolio/        Position, Portfolio
+├── risk/var/             historical, parametric, Monte Carlo VaR + ES
+├── validators/           INDEPENDENT validation of primary models
+│   ├── benchmarking/     QuantLib challengers and comparison logic
+│   └── backtesting/      exceptions, Kupiec, Christoffersen
+├── database/             SQLAlchemy persistence and lineage (SQLite)
+├── api/                  FastAPI app (health endpoint only)
+└── config/               settings from .env
 ```
 
-The architecture deliberately separates **risk calculation** from **model validation**.
-
-For example:
-
-```text
-risk/var/
-```
-
-contains VaR models, while:
-
-```text
-validators/backtesting/
-```
-
-independently evaluates whether those VaR models perform as expected.
+`risk/` and `analytics_engine/` compute; `validators/` judge. Empty
+placeholder packages for planned work are not listed.
 
 ---
 
-# 1. Market Data Framework
+## 1. Market data
+
+**U.S. Treasury.** Daily Treasury Par Yield Curve (XML feed), 13 tenors:
+1M, 2M, 3M, 4M, 6M, 1Y, 2Y, 3Y, 5Y, 7Y, 10Y, 20Y, 30Y.
+
+**FRED.** Time series through the FRED API. Eleven Treasury tenors map to
+FRED `DGS*` series (2M and 4M are not mapped). Because publication
+timing differs, the comparison uses the most recent *exact common date*
+rather than assuming both sources publish together.
+
+**Quality checks.** Curve completeness, required tenor coverage, duplicate
+tenors, stale observations, non-finite values, extreme daily moves, and
+Treasury vs FRED consistency. Observations are normalized into canonical
+Pydantic schemas before analytics use them.
+
+**Persistence.** SQLAlchemy stores ingestion runs, curves, curve points,
+quality results and data lineage. Repeated runs are kept, not overwritten.
+
+## 2. Treasury curve construction
+
+Treasury rates are **par yields**, not zero rates. The primary bootstrapper
+(semiannual compounding, 6M short-end anchor, linear par interpolation onto
+a semiannual grid, recursive discount-factor solve) produces 60 zero-rate
+and discount-factor nodes from 6M to 30Y, after the 1M–4M bill points.
+
+Each node sits on its **actual coupon date** (curve date + 6k months, month
+end preserved) at ACT/365 time, the same axis the bond pricer uses. A cash
+flow on a coupon date is therefore discounted with exactly the factor solved
+for it. Zero rates are semiannually compounded on that ACT/365 axis.
+
+**Interpolation convention:** log discount factors are interpolated linearly
+in ACT/365 time, starting from DF = 1 at the curve date (piecewise-constant
+forward rates). This is the same scheme as QuantLib's
+`PiecewiseLogLinearDiscount`. Requests beyond the last node are refused.
+
+## 3. QuantLib curve challenger
+
+An independent QuantLib bootstrap (`PiecewiseLogLinearDiscount` on
+zero-coupon helpers for the 1M–4M bills and the 6M anchor, then synthetic
+par-bond helpers) is compared node by node with the primary curve. It checks
+node dates, discount factors, zero rates and helper repricing. All 64 nodes
+(4 bill + 60 semiannual) pass on the real Treasury curve of 2026-08-31 and on
+a synthetic flat curve (discount factor tolerance 1e-8). The two share one
+stated assumption, built separately in each: quotes at or below 6M are
+treated as zero-equivalent rates.
+
+## 4. Fixed-rate bonds
+
+`FixedRateBond` generates coupon schedules (including end-of-month handling,
+so 31-Aug → 28-Feb → 31-Aug, not 28-Aug) and contractual cash flows. The
+primary engine computes dirty price from a zero curve, yield to maturity,
+Macaulay and modified duration, convexity and DV01.
+
+## 5. Independent bond challenger and findings
+
+The QuantLib bond challenger builds **its own curve** from the raw par
+quotes and **its own schedule**. It calls no primary pricing, curve or
+cash-flow code, and a guard test fails the build if it does.
+
+**Historical finding: $585.07, reproduced.** An earlier challenger priced the
+example bond (1,000,000 face, 5% semiannual, 5 years, issued 2026-08-31, real
+Treasury curve of that date) at $1,023,141.81 against the primary's
+$1,022,556.74 (the primary as it was before fix P1 below). Cash-flow diagnostics showed coupons off by up to $416.67. The
+cause was a 30/360 (Bond Basis) coupon day count in the challenger instead of
+the contractual ACT/ACT (ISMA) coupon. Aligning the convention closed the gap
+to $0.00, without widening any tolerance. A regression test rebuilds that
+historical setup and reproduces both numbers to the cent.
+
+That earlier challenger reused the primary's discount factors, which is why
+it could reach exactly $0.00.
+
+**Finding P1 (fixed): $106.46 → $0.00.** With a fully independent curve, the
+challenger first priced the same bond $106.46 higher. Tests traced the whole
+gap to the primary's time axis: its bootstrapper put node *k* at
+t = k/2 years, but its pricer read the curve at t = days/365, so a discount
+factor solved for a coupon date was read at a slightly different time. Curve
+nodes now sit on the actual coupon dates. The example bond now prices at
+**$1,022,663.20 in both models** (primary up from $1,022,556.74), with no
+tolerance changed. On a synthetic flat curve the gap went from $102.32 to
+$0.00.
+
+**Findings P2 and P3 (fixed): bonds paying between nodes.** Two seasoned
+bonds valued on 2026-08-31 pay on the 15th, between curve nodes. After fix
+P1 they still differed by −$10.81 (5% 2025–2030) and −$55.08 (5% 2021–2031).
+Tests split each gap exactly into two causes, both now fixed:
+
+- **P2, interpolation method:** the primary interpolated zero rates
+  linearly; QuantLib interpolates log discount factors. Log-linear discount
+  interpolation is now the documented convention in the primary. The
+  challenger gets it from QuantLib itself, with no primary code.
+- **P3, short end:** before 6M the primary used the 1M–4M bill quotes, while
+  the challenger's curve started at its 6M anchor. The challenger now builds
+  its own zero-coupon helpers from the same raw bill quotes.
+
+| Bond (5%, 1,000,000 face, real 2026-08-31 curve unless noted) | Before P1 fix | After P1 | After P2 + P3 |
+|---|---:|---:|---:|
+| 2026-08-31 → 2031-08-31 (README bond) | +$106.46 | $0.00 | $0.00 |
+| 2026-09-01 → 2031-09-01, synthetic flat 4.75% curve | +$102.32 | $0.00 | $0.00 |
+| 2025-03-15 → 2030-03-15 | −$55.70 | −$10.81 | $0.00 |
+| 2021-11-15 → 2031-11-15 | +$31.33 | −$55.08 | $0.00 |
+
+The remaining differences are at most $1e-9, at the level of floating point
+and QuantLib's 1e-12 bootstrap accuracy. No tolerance was changed. Cash flows
+match exactly, and yield, duration, convexity and DV01 agree. The README bond
+prices at $1,022,663.20 in both models.
 
-The platform currently integrates two independent public interest-rate sources.
+## 6. Portfolio model
 
-### U.S. Treasury
-
-The Treasury provider retrieves the official Daily Treasury Par Yield Curve covering:
-
-```text
-1M
-2M
-3M
-4M
-6M
-1Y
-2Y
-3Y
-5Y
-7Y
-10Y
-20Y
-30Y
-```
-
-### FRED
-
-The FRED provider retrieves economic and interest-rate time series through the FRED API.
-
-Current Treasury/FRED validation maps **11 directly comparable rate tenors**.
-
-Because publication timing can differ between data providers, validation searches for the most recent **exact common observation date** instead of incorrectly assuming both sources publish simultaneously.
-
----
-
-# 2. Market Data Quality Controls
-
-The market-data validation engine currently checks:
-
-- curve completeness,
-- required tenor coverage,
-- duplicate tenors,
-- stale observations,
-- non-finite values,
-- extreme daily movements,
-- cross-source consistency,
-- retrieval lineage.
-
-Incoming observations are normalized into canonical Pydantic schemas before being consumed by analytics models.
-
----
-
-# 3. Data Persistence & Lineage
-
-SQLAlchemy-based persistence stores:
-
-- ingestion runs,
-- yield curves,
-- yield-curve points,
-- quality-control results,
-- data-source lineage.
-
-SQLite is currently used for local development, while the repository layer isolates persistence from the analytics code.
-
-Repeated ingestion runs are intentionally preserved rather than overwritten so historical validation lineage can be reconstructed.
-
----
-
-# 4. Treasury Curve Construction
-
-U.S. Treasury published rates are **par yields**, not zero rates.
-
-The platform therefore implements an independent par-to-zero bootstrapping engine.
-
-### Current methodology
-
-- semiannual compounding,
-- 6M short-end anchor,
-- semiannual bootstrap grid,
-- independent interpolation of intermediate par yields,
-- recursive discount-factor solution,
-- zero-rate conversion.
-
-A 30-year Treasury curve produces:
-
-**60 semiannual zero-rate and discount-factor nodes from 6M through 30Y.**
-
----
-
-# 5. Independent QuantLib Curve Challenger
-
-Curve construction is independently benchmarked against QuantLib.
-
-The QuantLib challenger constructs synthetic market instruments independently and bootstraps a separate term structure.
-
-Validation compares:
-
-- discount factors,
-- zero rates,
-- market-quote repricing,
-- node-level tolerances.
-
-Current benchmark:
-
-```text
-Curve Nodes:      60
-Passing Nodes:    60
-Failed Nodes:      0
-```
-
-The primary and challenger implementations do not share the same bootstrap implementation.
-
----
-
-# 6. Fixed-Rate Bond Model
-
-The current instrument framework supports plain-vanilla fixed-rate bonds.
-
-The bond model includes:
-
-- face value,
-- coupon rate,
-- coupon frequency,
-- issue date,
-- maturity date,
-- currency,
-- coupon schedule generation,
-- end-of-month handling,
-- coupon cash flows,
-- principal repayment.
-
-Special handling was implemented for end-of-month schedules to avoid date drift such as:
-
-```text
-31-Aug
-→ 28-Feb
-→ 28-Aug
-```
-
-when the intended contractual schedule is:
-
-```text
-31-Aug
-→ 28-Feb
-→ 31-Aug
-```
-
----
-
-# 7. Bond Pricing & Risk Analytics
-
-The primary fixed-income analytics engine currently calculates:
-
-- dirty price,
-- price per 100,
-- yield-to-maturity,
-- Macaulay duration,
-- modified duration,
-- convexity,
-- DV01.
-
-The engine supports valuation directly from a zero-rate curve and solving yield from market price.
-
----
-
-# 8. Independent Bond Validation
-
-Bond analytics are independently challenged using QuantLib.
-
-Validation covers:
-
-- payment dates,
-- cash-flow amounts,
-- dirty price,
-- yield-to-maturity,
-- Macaulay duration,
-- modified duration,
-- convexity,
-- DV01.
-
-### Example model-validation finding
-
-An initial benchmark produced:
-
-```text
-Primary Price:       $1,022,556.74
-QuantLib Price:      $1,023,141.81
-Difference:                 $585.07
-```
-
-The difference was **not resolved by widening model tolerances**.
-
-Cash-flow-level diagnostics identified coupon differences of approximately:
-
-```text
-$416.67
-```
-
-The issue was traced to inconsistent day-count assumptions between the primary and challenger implementations.
-
-After aligning the contractual convention:
-
-```text
-Primary Price:       $1,022,556.74
-QuantLib Price:      $1,022,556.74
-Validated Difference:        $0.00
-```
-
-This workflow illustrates the project's core validation philosophy:
-
-```text
-Benchmark Failure
-      ↓
-Reproduce
-      ↓
-Localize Difference
-      ↓
-Investigate Assumptions
-      ↓
-Identify Root Cause
-      ↓
-Correct Specification
-      ↓
-Regression Test
-```
-
----
-
-# 9. Portfolio Domain Model
-
-The analytics architecture now supports portfolios through reusable:
-
-- `Position`
-- `Portfolio`
-
+`Position` and `Portfolio` hold signed positions with market values, long/short
+flags, net and gross exposure, and aggregation. Risk engines take portfolio
 objects.
 
-Portfolio functionality currently includes:
+## 7. VaR and Expected Shortfall
 
-- instrument references,
-- signed positions,
-- long/short identification,
-- market values,
-- net exposure,
-- gross exposure,
-- position aggregation.
+One-day VaR on linear P&L, P&L_t = Σ V_i r_{i,t}:
 
-Risk engines consume portfolio objects rather than hard-coded individual securities.
+- **Historical simulation:** empirical VaR, ES, worst loss.
+- **Parametric (delta-normal):** σ_P² = Vᵀ Σ V; VaR, normal-theory ES,
+  marginal and component VaR (Euler; components sum to total VaR, tested).
+- **Monte Carlo:** multivariate normal fitted to historical mean and
+  covariance, 100,000 seeded scenarios by default, empirical VaR and ES,
+  configurable horizon (i.i.d. scaling).
 
----
+Under these normal, linear assumptions Monte Carlo VaR converges to
+parametric VaR; it currently serves as a convergence check, not a different
+model.
 
-# 10. Historical VaR
+## 8. VaR backtesting
 
-A one-day Historical Simulation VaR engine has been implemented.
+- **Exceptions:** an exception is a realized loss strictly greater than the
+  VaR forecast.
+- **Kupiec POF:** tests exception *frequency* against 1 − confidence. For
+  250 days at 99%, the 5% non-rejection region is 1–6 exceptions; zero
+  exceptions is rejected as too conservative.
+- **Christoffersen:** tests exception *independence* (clustering) from the
+  0→0, 0→1, 1→0, 1→1 transitions.
+- **Combined backtester:** runs both tests on aligned P&L and VaR series.
 
-Current version uses linear return-based portfolio P&L:
-
-\[
-P\&L_t = \sum_i V_i r_{i,t}
-\]
-
-where:
-
-- \(V_i\) = signed position market value,
-- \(r_{i,t}\) = historical instrument return.
-
-The empirical loss distribution is then used to calculate:
-
-- VaR,
-- Expected Shortfall,
-- worst historical loss,
-- best/worst P&L.
-
-Full historical instrument revaluation is part of the roadmap.
+Test statistics are pinned to 1e-10 against independent reference
+computations. `scripts/backtest_historical_var.py` runs a rolling 250-day,
+out-of-sample Historical VaR backtest on synthetic returns. The forecast for
+day *t* uses only days *t−250 … t−1*.
 
 ---
 
-# 11. Parametric VaR
+## Validation principles
 
-The platform implements variance-covariance / delta-normal VaR.
-
-Portfolio variance is calculated from:
-
-\[
-\sigma_P^2 = V^T \Sigma V
-\]
-
-where:
-
-- \(V\) = exposure vector,
-- \(\Sigma\) = historical covariance matrix.
-
-Current analytics include:
-
-- portfolio mean P&L,
-- portfolio volatility,
-- parametric VaR,
-- normal-theory Expected Shortfall,
-- Marginal VaR,
-- Component VaR,
-- percentage contribution to VaR.
-
-Component VaR follows Euler decomposition so instrument contributions reconcile to total portfolio VaR.
+- **Independence:** challengers never reuse primary pricing code. This is
+  enforced by `tests/unit/test_challenger_independence.py`.
+- **Reconcile before changing tolerances:** discrepancies are reproduced,
+  localized and explained, never absorbed by a wider tolerance.
+- **Known answers:** tests prefer textbook, closed-form or independently
+  computed values over "it runs".
+- **Labelled synthetic data:** generated data is tagged in code and output.
+- **Out-of-sample backtests:** forecasts use only information available at
+  the time.
 
 ---
 
-# 12. Monte Carlo VaR
+## Technology
 
-Monte Carlo simulation generates correlated portfolio return scenarios using a multivariate-normal model estimated from historical returns.
-
-Current capabilities include:
-
-- historical mean estimation,
-- covariance estimation,
-- correlated return simulation,
-- configurable confidence level,
-- configurable horizon,
-- deterministic random seeds,
-- empirical VaR,
-- empirical Expected Shortfall.
-
-Typical regression/demo runs use:
-
-```text
-100,000 correlated portfolio scenarios
-```
-
-per calculation.
-
-Current Monte Carlo VaR intentionally shares the normality and covariance assumptions of Parametric VaR so the two methodologies can be compared.
-
-Future versions will introduce:
-
-- Student-t innovations,
-- fat-tailed distributions,
-- empirical residual resampling,
-- risk-factor simulation,
-- nonlinear full portfolio revaluation.
+Python 3.12 · NumPy · pandas · SciPy · Pydantic · QuantLib · SQLAlchemy /
+SQLite · FastAPI · pytest / pytest-cov · GitHub Actions CI (Ubuntu and
+Windows).
 
 ---
 
-# 13. Expected Shortfall
-
-Expected Shortfall is calculated alongside VaR across:
-
-- Historical Simulation,
-- Parametric VaR,
-- Monte Carlo VaR.
-
-This allows the platform to evaluate not only the VaR threshold but also the severity of losses beyond that threshold.
-
----
-
-# 14. VaR Statistical Backtesting
-
-VaR forecasts are evaluated against realized portfolio P&L using rolling out-of-sample testing.
-
-The workflow deliberately avoids look-ahead bias:
-
-```text
-Previous 250 observations
-          ↓
-Estimate VaR
-          ↓
-Forecast next-day risk
-          ↓
-Observe next-day P&L
-          ↓
-Record exception
-          ↓
-Roll forward one day
-```
-
-A VaR exception occurs when:
-
-\[
-Realized\ Loss_t > VaR_t
-\]
-
----
-
-# 15. Kupiec Proportion-of-Failures Test
-
-The Kupiec POF test evaluates whether the observed VaR exception frequency is statistically consistent with the expected exception probability.
-
-For a 99% VaR model:
-
-\[
-P(Exception)=1\%
-\]
-
-The framework calculates:
-
-- observed exception probability,
-- expected exception probability,
-- likelihood-ratio statistic,
-- p-value,
-- PASS / FAIL decision.
-
----
-
-# 16. Christoffersen Independence Test
-
-Correct exception frequency alone does not establish a well-performing VaR model.
-
-The Christoffersen test evaluates whether exceptions cluster through time.
-
-The platform calculates transitions:
-
-```text
-0 → 0
-0 → 1
-1 → 0
-1 → 1
-```
-
-and compares conditional breach probabilities to determine whether exceptions appear statistically independent.
-
-This helps identify models that may fail to respond appropriately to volatility regime changes.
-
----
-
-# Validation Philosophy
-
-The project follows several principles intended to mirror independent model-validation work.
-
-### Independence
-
-Where practical, challenger implementations should not reuse the same internal implementation as the primary model.
-
-### Reconciliation before tolerance changes
-
-A model discrepancy should be investigated before tolerances are widened.
-
-### Convention-level diagnostics
-
-Differences may result from:
-
-- day-count conventions,
-- payment calendars,
-- business-day adjustments,
-- compounding,
-- settlement conventions,
-- interpolation,
-- market-data timing,
-- schedule construction,
-- numerical methods.
-
-### Out-of-sample validation
-
-Risk models should be evaluated using information available at the time a forecast would actually have been produced.
-
-### Reproducibility
-
-Validation results should be:
-
-- deterministic where appropriate,
-- unit tested,
-- version controlled,
-- traceable to data and model inputs.
-
----
-
-# Technology Stack
-
-### Core
-
-- Python 3.11
-- NumPy
-- Pandas
-- SciPy
-- Pydantic
-
-### Financial Analytics
-
-- QuantLib
-
-### Data
-
-- FRED API
-- U.S. Treasury XML
-- SQLAlchemy
-- SQLite
-
-### Application Layer
-
-- FastAPI
-- Uvicorn
-
-### Testing
-
-- pytest
-- pytest-cov
-
-### Engineering
-
-- Git
-- modular `src/` package architecture
-- environment-based configuration
-- reproducible dependency management
-
----
-
-# Running the Project
-
-## Clone
+## Running the project
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/model-validation-platform.git
 cd model-validation-platform
-```
-
-## Create a virtual environment
-
-```bash
 python -m venv .venv
 ```
 
-### Windows
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-### Linux/macOS
+Use the virtual environment's interpreter for every command:
 
 ```bash
-source .venv/bin/activate
+# Windows
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pytest
+
+# Linux / macOS
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pytest
 ```
 
-## Install dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
----
-
-# Configuration
-
-Create:
-
-```text
-.env
-```
-
-from:
-
-```text
-.env.example
-```
-
-Example:
-
-```text
-FRED_API_KEY=your_fred_api_key
-DATABASE_URL=sqlite:///./data/model_validation.db
-```
-
-The real `.env` file is excluded from version control.
-
----
-
-# Run Tests
-
-```bash
-pytest
-```
-
----
-
-# Example Analytics Runs
-
-### Initialize database
-
-```bash
-python scripts/init_database.py
-```
-
-### Persist Treasury curve and quality results
-
-```bash
-python scripts/persist_treasury_quality.py
-```
-
-### Bootstrap Treasury zero curve
-
-```bash
-python scripts/bootstrap_treasury_curve.py
-```
-
-### Analyze a bond using the Treasury curve
-
-```bash
-python scripts/analyze_bond_with_treasury.py
-```
-
-### Validate Treasury curve against QuantLib
-
-```bash
-python scripts/validate_treasury_bootstrap_quantlib.py
-```
-
-### Compare VaR methodologies
-
-```bash
-python scripts/compare_var_methods.py
-```
-
-### Run rolling Historical VaR backtest
-
-```bash
-python scripts/backtest_historical_var.py
-```
-
----
-
-# Development Roadmap
-
-The existing platform establishes the core market-data, curve, fixed-income, portfolio-risk, challenger-model, and statistical-validation architecture.
-
-The next development phases will expand it into a broader multi-asset validation environment.
-
-### Multi-Asset Pricing
-
-Planned instrument coverage:
-
-- interest-rate swaps,
-- cash equities,
-- European equity options,
-- FX forwards,
-- futures.
-
-Planned analytics include:
-
-- swap NPV and par rates,
-- PV01/DV01,
-- Black-Scholes option pricing,
-- implied volatility,
-- Delta,
-- Gamma,
-- Vega,
-- Theta,
-- Rho,
-- FX forward valuation,
-- futures fair value.
-
-### Sensitivity Validation
-
-Analytical sensitivities will be independently benchmarked using finite-difference methods.
-
-Examples:
-
-\[
-\Delta \approx
-\frac{V(S+h)-V(S-h)}{2h}
-\]
-
-and:
-
-\[
-DV01 \approx V(r)-V(r+1bp)
-\]
-
-### Full-Revaluation Historical VaR
-
-Historical market-factor shocks will be applied to current market conditions and instruments will be repriced under each historical scenario.
-
-### Full-Revaluation Monte Carlo
-
-Simulated market states will eventually drive complete instrument repricing rather than linear exposure approximations.
-
-### Stress Testing
-
-Planned scenarios include:
-
-- parallel rate shocks,
-- curve steepeners,
-- curve flatteners,
-- key-rate shocks,
-- equity shocks,
-- volatility shocks,
-- FX shocks,
-- combined risk-off scenarios,
-- historical crisis scenarios.
-
-### Factor Risk
-
-A public-data **Barra-style** multi-factor framework is planned for:
-
-- Market,
-- Size,
-- Value,
-- Momentum,
-- Quality,
-- Volatility,
-- Industry,
-- selected macro factors.
-
-Planned analytics include:
-
-\[
-\Sigma = BFB^T + D
-\]
-
-with:
-
-- factor exposures,
-- factor covariance,
-- specific risk,
-- portfolio factor risk,
-- risk contribution,
-- risk attribution.
-
-This project does **not** attempt to reproduce proprietary MSCI Barra datasets or proprietary model specifications.
-
-### XML Analytics Interface
-
-A planned XML request layer will support batch valuation and risk execution such as:
-
-```xml
-<RiskRequest>
-    <Portfolio id="PORT_001"/>
-
-    <Analytics>
-        <Price/>
-        <DV01/>
-        <VaR confidence="0.99"/>
-        <ExpectedShortfall confidence="0.99"/>
-        <Stress scenario="RATES_UP_200BP"/>
-    </Analytics>
-</RiskRequest>
-```
-
-### Automated Regression Framework
-
-The validation framework will ultimately execute large parameterized matrices across:
-
-```text
-Instrument
-× Market State
-× Scenario
-× Analytics Metric
-× Challenger Model
-```
-
-with automated:
-
-- tolerance evaluation,
-- PASS / FAIL classification,
-- discrepancy diagnostics,
-- regression history,
-- validation reporting.
-
-### Portfolio Optimization
-
-Planned capabilities include:
-
-- minimum variance,
-- maximum Sharpe,
-- target return,
-- position constraints,
-- factor constraints,
-- tracking-error constraints.
-
-### CI/CD
-
-Automated pipelines will eventually execute:
-
-```text
-Build
-  ↓
-Unit Tests
-  ↓
-Market Data Tests
-  ↓
-Pricing Regression
-  ↓
-Risk Regression
-  ↓
-Model Validation
-  ↓
-Coverage
-  ↓
-Validation Artifacts
-```
-
----
-
-# Target End State
-
-The intended end-state is a reusable **multi-asset financial model validation and risk analytics platform** covering:
-
-```text
-Market Data Validation
-        ↓
-Curve Construction
-        ↓
-Multi-Asset Valuation
-        ↓
-Sensitivity Analytics
-        ↓
-Portfolio VaR / Expected Shortfall
-        ↓
-Statistical Backtesting
-        ↓
-Stress Testing
-        ↓
-Factor Risk & Attribution
-        ↓
-Independent Challenger Models
-        ↓
-XML Batch Analytics
-        ↓
-Large-Scale Regression Testing
-        ↓
-Validation Reporting
-```
-
-The goal is not to reproduce any proprietary commercial risk platform.
-
-The goal is to demonstrate how independent financial model validation can be engineered across **data, models, numerical implementation, risk measurement, statistical testing, benchmarking, diagnostics, and automated regression workflows**.
+Unit tests need no network access or API keys. The scripts in `scripts/`
+fetch live data. For FRED, copy `.env.example` to `.env` and set
+`FRED_API_KEY`.
+
+Example scripts (run from the project root with the venv interpreter):
+
+| Script | What it does | Data |
+|---|---|---|
+| `scripts/init_database.py` | create the SQLite schema | — |
+| `scripts/persist_treasury_quality.py` | fetch, quality-check and store the Treasury curve | real |
+| `scripts/bootstrap_treasury_curve.py` | bootstrap the stored curve | real |
+| `scripts/validate_treasury_bootstrap_quantlib.py` | primary vs QuantLib curve | real |
+| `scripts/validate_bond_quantlib.py` | primary vs QuantLib bond | real curve, hypothetical bond |
+| `scripts/compare_var_methods.py` | the 3 VaR methods side by side | **synthetic** |
+| `scripts/backtest_historical_var.py` | rolling Historical VaR backtest | **synthetic** |
 
 ---
 
 ## Disclaimer
 
-This project is an independent educational and research implementation.
-
-It is not affiliated with, endorsed by, or based on proprietary code or datasets from MSCI, QuantLib, the Federal Reserve, or the U.S. Treasury.
-
-Publicly available market data and open-source libraries are used where applicable.
+Independent educational and research project. It is not affiliated with or
+endorsed by MSCI, QuantLib, the Federal Reserve or the U.S. Treasury, and
+uses no proprietary code or data. Public market data and open-source
+libraries are used.

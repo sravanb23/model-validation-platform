@@ -106,6 +106,10 @@ result = engine.analyze(
 # Report
 # -------------------------------------------------
 
+print(
+    "Curve: real U.S. Treasury par yields. "
+    "Bond: SYNTHETIC (hypothetical terms, not a real security)."
+)
 print()
 print(
     "LIVE TREASURY-CURVE BOND ANALYTICS"
