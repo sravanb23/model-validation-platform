@@ -75,3 +75,40 @@ def test_treasury_provider(mock_get):
     assert curve.get_rate("2Y") == 4.11
     assert curve.get_rate("10Y") == 4.26
     assert curve.get_rate("30Y") == 4.91
+
+@patch("model_validation_platform.market_data.providers.treasury.requests.get")
+def test_treasury_provider_parses_all_13_tenors(mock_get):
+    """Backs the README's 13-tenor (1M-30Y) coverage figure."""
+
+    tenor_fields = "".join(
+        f"<d:{field}>{4.0 + i / 100:.2f}</d:{field}>"
+        for i, field in enumerate(TreasuryProvider.TENORS)
+    )
+
+    xml = f"""<?xml version="1.0" encoding="utf-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom"
+          xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices"
+          xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata">
+        <entry>
+            <content type="application/xml">
+                <m:properties>
+                    <d:NEW_DATE>2026-08-28T00:00:00</d:NEW_DATE>
+                    {tenor_fields}
+                </m:properties>
+            </content>
+        </entry>
+    </feed>
+    """.encode()
+
+    response = Mock()
+    response.content = xml
+    response.raise_for_status.return_value = None
+    mock_get.return_value = response
+
+    curve = TreasuryProvider().get_curve(date(2026, 8, 28))
+
+    assert [point.tenor for point in curve.points] == [
+        "1M", "2M", "3M", "4M", "6M", "1Y", "2Y",
+        "3Y", "5Y", "7Y", "10Y", "20Y", "30Y",
+    ]
+    assert curve.get_rate("30Y") == 4.12

@@ -1,9 +1,9 @@
 # ROADMAP
 
-Status of each target claim against the code as of commit `c087c40`
-(2026-12-22), followed by the build plan in order.
-
-Baseline: **48 tests pass, 90% line coverage** (`validators/backtesting/var_backtest.py` is 0%).
+Status of each target claim against the code, followed by the build plan in
+order. First audit: commit `c087c40` (2026-12-22, 48 tests, 90% coverage).
+Updated after Phase 0 on branch `phase-0-integrity` (2026-12-22):
+**114 tests pass.**
 
 Legend: ✅ built & tested · 🟡 partial · ❌ missing
 
@@ -27,7 +27,7 @@ Legend: ✅ built & tested · 🟡 partial · ❌ missing
 | Par→zero bootstrap (60 semiannual nodes) | ✅ | `analytics_engine/curves/bootstrap.py` |
 | Fixed-rate bond pricing + yield, duration, convexity, DV01 | ✅ | `analytics_engine/fixed_income/bond_pricing.py` |
 | QuantLib curve challenger | ✅ | `validators/benchmarking/quantlib_curve.py` (QuantLib BondHelpers, genuinely independent bootstrap) |
-| QuantLib bond challenger | 🟡 | Reuses primary `ZeroRateCurve.discount_factor()` and `FixedRateBond.cash_flows()` dates — breaks the independence rule (task 0.4) |
+| QuantLib bond challenger | ✅ | Independent since 0.4: own curve from raw par quotes, own schedule; guarded by `test_challenger_independence.py`. Full-chain price gap of $106.46 is primary finding P1 (section 2) |
 | Equities | ❌ | — |
 | Options | ❌ | — |
 | Swaps | ❌ | — |
@@ -46,10 +46,10 @@ Legend: ✅ built & tested · 🟡 partial · ❌ missing
 | Monte Carlo VaR + ES, 100K default sims, seeded | ✅ | `risk/var/monte_carlo.py` |
 | 250-day rolling window | 🟡 | Only in `scripts/backtest_historical_var.py`, Historical VaR only, **no tests** |
 | Rolling ES | ❌ | ES computed per call but never rolled or backtested |
-| Kupiec POF | 🟡 | `validators/backtesting/kupiec.py` — tests only assert pass/fail, not the LR value |
-| Christoffersen independence | 🟡 | `validators/backtesting/christoffersen.py` — same; no conditional-coverage (LR_cc) test |
-| Combined backtester | 🟡 | `validators/backtesting/var_backtest.py` — **0% coverage** |
-| Real data | ❌ | All VaR/backtest runs use synthetic i.i.d. normal returns (seed 42) |
+| Kupiec POF | ✅ | `validators/backtesting/kupiec.py`; LR / p-value pinned to 1e-10 (0.3) |
+| Christoffersen independence | ✅ | `validators/backtesting/christoffersen.py`; LR pinned to 1e-10 (0.3). Conditional coverage LR_cc still missing (1.3) |
+| Combined backtester | ✅ | `validators/backtesting/var_backtest.py`, 100% coverage (0.2) |
+| Real data | ❌ | All VaR/backtest runs use synthetic i.i.d. normal returns (seed 42), now labelled (0.7). Source open (D2) |
 
 ### Claim 3 — Barra-style factor risk
 
@@ -61,11 +61,11 @@ Legend: ✅ built & tested · 🟡 partial · ❌ missing
 
 | Piece | Status | Evidence / gap |
 |---|---|---|
-| Independent pricing models | 🟡 | 1 library (QuantLib) used for 2 challengers (curve, bond). Target: 5+ |
+| Independent pricing methods | 🟡 | 2 of the 8 named in D4 (curve, bond) |
 | 10K–50K comparisons | ❌ | Current comparisons per run: ~60 curve nodes + ~8 bond metrics + cash flows |
 | 10+ stress scenarios | ❌ | `risk/stress/` empty |
-| $585 → $0 discrepancy | 🟡 | Narrative in README only. Fixed inside the commit that introduced the challenger (`e737347`), so the "before" state is not in git history; **no regression test reproduces it** (task 0.5) |
-| CI/CD | ❌ | No workflow files |
+| $585 discrepancy | ✅ / 🟡 | $585.07 reproduced and root-caused in `test_bond_discrepancy_regression.py` (0.6). "→ $0" with an independent challenger waits on P1 (1.0) |
+| CI/CD | 🟡 | `.github/workflows/ci.yml` (0.1); not yet run on GitHub (branch not pushed) |
 | XML-driven batch analytics | ❌ | `xml/` empty (Treasury *input* is XML, but there is no XML request layer) |
 | Factor attribution (7 factors) | ❌ | — |
 | Portfolio optimization | ❌ | — |
@@ -210,6 +210,18 @@ Each task is small and ends with its tests passing. Rules in
 [CLAUDE.md](CLAUDE.md) apply to every task.
 
 ### Phase 0 — Integrity and plumbing (before any new features)
+
+**Status (2026-12-22):**
+- 0.2–0.8 are done.
+- 0.1 is written but not yet seen running on GitHub: it needs the branch
+  pushed, then a green run and a deliberate red one.
+- 0.4 deviates from its original wording, on purpose. Instead of reading
+  the primary's zero points, the challenger bootstraps its own curve from
+  the raw par quotes, so it reuses no primary curve at all (owner
+  decision). Its full-chain price comparison now FAILS at the unchanged
+  $0.01 tolerance. That gap is explained as finding P1, not tolerated.
+- 0.8 also added tests backing the README figures that lacked one: 13
+  tenors, 60 nodes, 60/60 on the real curve, 100K default simulations.
 
 **0.1 CI workflow.** GitHub Actions on push/PR: Python 3.12, install
 requirements, run pytest with coverage.

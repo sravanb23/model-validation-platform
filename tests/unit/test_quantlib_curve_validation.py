@@ -112,3 +112,30 @@ def test_quantlib_curve_challenger_matches_primary():
         validation.max_repricing_error
         <= 1e-6
     )
+
+def test_quantlib_curve_challenger_matches_primary_on_real_curve(
+    ust_par_curve_2026_08_31,
+):
+    """
+    REAL data: Treasury par curve of 2026-08-31 (tests/conftest.py).
+    Backs the README's "60 / 60 nodes" figure at the same tolerances as the
+    synthetic flat-curve test above.
+    """
+
+    primary = ParCurveBootstrapper().bootstrap(ust_par_curve_2026_08_31)
+    challenger = QuantLibParCurveChallenger().bootstrap(
+        ust_par_curve_2026_08_31
+    )
+
+    validation = CurveBootstrapValidator().validate(
+        primary=primary,
+        challenger=challenger,
+        discount_factor_tolerance=1e-8,
+        zero_rate_tolerance_bps=1e-4,
+        repricing_tolerance=1e-6,
+    )
+
+    assert validation.node_count == 60
+    assert validation.passed_count == 60
+    assert validation.failed_count == 0
+    assert validation.overall_passed is True

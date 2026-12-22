@@ -40,6 +40,7 @@ src/model_validation_platform/
     providers/        Treasury (XML par curve) and FRED (REST) loaders
     schemas/          canonical Pydantic market-data and yield-curve schemas
     validation/       curve quality checks, Treasury-vs-FRED cross-source checks
+    synthetic.py      labelled synthetic data generators (use for ALL made-up data)
   analytics_engine/   PRIMARY models
     curves/           par-to-zero bootstrap, zero curve interpolation
     fixed_income/     bond price / yield / duration / convexity / DV01
@@ -59,6 +60,7 @@ src/model_validation_platform/
   config/             pydantic-settings from .env
   factor_models/, models/, reports/, xml/   (empty — planned)
 scripts/              runnable demos / live-data validation runs (not tests)
+tests/conftest.py     shared fixtures: real UST curve 2026-08-31 (inlined), synthetic flat curve
 tests/unit/           pytest suite, one file per module
 ```
 
@@ -76,6 +78,9 @@ compute; `validators/` judge. Validators may import primary code only to
    (term-sheet fields, raw market quotes, raw curve points). Shared economic
    assumptions (e.g. a common short-end anchor) must be stated in the
    docstring. If you find existing reuse, flag it — don't extend it.
+   Enforced by `tests/unit/test_challenger_independence.py`: new modules in
+   `validators/benchmarking/` are treated as challengers unless added to its
+   `COMPARISON_MODULES` allowlist.
 2. **Never loosen a tolerance to pass a test.** When a comparison fails,
    reproduce it, localize it (cash flow / date / convention / curve / numerics),
    find the root cause and fix the specification or the code. A tolerance

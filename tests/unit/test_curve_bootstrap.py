@@ -193,3 +193,25 @@ def test_zero_curve_discount_factor_matches_bootstrap():
         bootstrap_point.discount_factor,
         abs=1e-12,
     )
+
+def test_real_treasury_curve_bootstraps_60_semiannual_nodes(
+    ust_par_curve_2026_08_31,
+):
+    """
+    REAL data (Treasury 2026-08-31, tests/conftest.py). Backs the README's
+    "60 semiannual nodes, 6M-30Y" figure.
+    """
+
+    result = ParCurveBootstrapper().bootstrap(ust_par_curve_2026_08_31)
+
+    maturities = [point.maturity_years for point in result.points]
+
+    # Bill points below 6M (1M, 2M, 3M, 4M) come first, then the
+    # 60 semiannual bootstrap nodes 0.5, 1.0, ..., 30.0.
+    assert maturities[:4] == pytest.approx([1 / 12, 2 / 12, 3 / 12, 4 / 12])
+    assert maturities[4:] == [k / 2 for k in range(1, 61)]
+    assert len(maturities) == 64
+    assert all(
+        later.discount_factor < earlier.discount_factor
+        for earlier, later in zip(result.points, result.points[1:])
+    )

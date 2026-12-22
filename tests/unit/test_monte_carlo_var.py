@@ -158,3 +158,16 @@ def test_missing_returns_fails():
             portfolio=build_portfolio(),
             returns=returns,
         )
+
+def test_default_run_uses_100k_simulations():
+    """Backs the README's 100,000 scenarios per run (engine default)."""
+
+    result = MonteCarloVaREngine().calculate(
+        portfolio=build_portfolio(),
+        returns=build_returns(),
+        confidence_level=0.99,
+        random_seed=7,
+    )
+
+    assert result.simulation_count == 100_000
+    assert result.expected_shortfall >= result.var > 0
